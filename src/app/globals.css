@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #faf8f4;
+  --surface: #ffffff;
+  --surface-subtle: #f3efe7;
+  --border: #e7e0d4;
+  --border-strong: #d5cbb9;
+  --text: #1c1917;
+  --muted: #6b635b;
+  --accent: #b45309;
+  --accent-hover: #92400e;
+  --accent-soft: #fef3c7;
+  --accent-border: #d97706;
+  --accent-text: #92400e;
+  --success: #15803d;
+  --success-soft: #dcfce7;
+  --danger: #b91c1c;
+  --danger-soft: #fee2e2;
+  --tag-bg: #f1ece2;
+  --tag-text: #4c443c;
+}
+
+.dark {
+  --bg: #141210;
+  --surface: #1d1a17;
+  --surface-subtle: #26221d;
+  --border: #332d26;
+  --border-strong: #463e34;
+  --text: #f5f2eb;
+  --muted: #a89f94;
+  --accent: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-soft: #31220c;
+  --accent-border: #b45309;
+  --accent-text: #fcd34d;
+  --success: #4ade80;
+  --success-soft: #142a1b;
+  --danger: #f87171;
+  --danger-soft: #361717;
+  --tag-bg: #29241e;
+  --tag-text: #d6cec3;
+}
+
+html {
+  background-color: var(--bg);
+  color: var(--text);
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.font-editorial {
+  font-family: var(--font-newsreader), Georgia, 'Times New Roman', serif;
+}
+
+/* Clean focus rings across light and dark mode */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

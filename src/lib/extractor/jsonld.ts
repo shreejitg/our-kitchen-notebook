@@ -1,0 +1,202 @@
+export interface ExtractedJsonLdRecipe {
+  name?: string;
+  servings: number | null;
+  prepTime: string;
+  cookTime: string;
+  ingredients: string[];
+  instructions: string[];
+}
+
+/**
+ * Formats ISO-8601 duration strings like "PT15M", "PT1H30M", "PT1H" into "15 min", "1 hr 30 min".
+ */
+export function formatIsoDuration(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  const match = trimmed.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/i);
+  if (!match) return trimmed;
+
+  const days = match[1] ? Number(match[1]) : 0;
+  const hours = match[2] ? Number(match[2]) : 0;
+  const mins = match[3] ? Number(match[3]) : 0;
+
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days} d`);
+  if (hours > 0) parts.push(`${hours} hr`);
+  if (mins > 0) parts.push(`${mins} min`);
+
+  return parts.join(' ');
+}
+
+export function parseServingsFromYield(raw: unknown): number | null {
+  const text = Array.isArray(raw) ? String(raw[0] ?? '') : String(raw ?? '');
+  const match = text.match(/(\d+)/);
+  if (!match) return null;
+  const n = Number(match[1]);
+  return Number.isInteger(n) && n > 0 && n <= 100 ? n : null;
+}
+
+function decodeBasicEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#x27;/gi, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(Number(num)))
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isRecipeNode(node: unknown): node is Record<string, unknown> {
+  if (!node || typeof node !== 'object') return false;
+  const typeVal = (node as Record<string, unknown>)['@type'];
+  if (typeof typeVal === 'string') {
+    return typeVal.toLowerCase() === 'recipe';
+  }
+  if (Array.isArray(typeVal)) {
+    return typeVal.some((t) => typeof t === 'string' && t.toLowerCase() === 'recipe');
+  }
+  return false;
+}
+
+function findRecipeObject(parsed: unknown): Record<string, unknown> | null {
+  if (!parsed) return null;
+
+  if (Array.isArray(parsed)) {
+    for (const item of parsed) {
+      const found = findRecipeObject(item);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  if (typeof parsed === 'object') {
+    if (isRecipeNode(parsed)) return parsed;
+    const obj = parsed as Record<string, unknown>;
+    if (Array.isArray(obj['@graph'])) {
+      return findRecipeObject(obj['@graph']);
+    }
+  }
+
+  return null;
+}
+
+function flattenInstructions(raw: unknown): string[] {
+  if (!raw) return [];
+
+  if (typeof raw === 'string') {
+    return raw
+      .split(/\r?\n+/)
+      .map(decodeBasicEntities)
+      .filter(Boolean);
+  }
+
+  if (Array.isArray(raw)) {
+    const out: string[] = [];
+    for (const entry of raw) {
+      if (typeof entry === 'string') {
+        const cleaned = decodeBasicEntities(entry);
+        if (cleaned) out.push(cleaned);
+      } else if (entry && typeof entry === 'object') {
+        const obj = entry as Record<string, unknown>;
+        if (typeof obj.text === 'string') {
+          const cleaned = decodeBasicEntities(obj.text);
+          if (cleaned) out.push(cleaned);
+        } else if (Array.isArray(obj.itemListElement)) {
+          out.push(...flattenInstructions(obj.itemListElement));
+        } else if (typeof obj.name === 'string') {
+          const cleaned = decodeBasicEntities(obj.name);
+          if (cleaned) out.push(cleaned);
+        }
+      }
+    }
+    return out;
+  }
+
+  return [];
+}
+
+/**
+ * Extracts schema.org/Recipe JSON-LD metadata from a recipe blog's HTML.
+ */
+export function extractJsonLdRecipeFromHtml(html: string): ExtractedJsonLdRecipe | null {
+  const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = scriptRegex.exec(html)) !== null) {
+    const jsonText = match[1].trim();
+    if (!jsonText) continue;
+
+    try {
+      const parsed = JSON.parse(jsonText);
+      const recipe = findRecipeObject(parsed);
+      if (!recipe) continue;
+
+      const ingredients = Array.isArray(recipe.recipeIngredient)
+        ? recipe.recipeIngredient
+            .filter((item): item is string => typeof item === 'string')
+            .map(decodeBasicEntities)
+            .filter(Boolean)
+        : [];
+
+      const instructions = flattenInstructions(recipe.recipeInstructions);
+
+      return {
+        name: typeof recipe.name === 'string' ? decodeBasicEntities(recipe.name) : undefined,
+        servings: parseServingsFromYield(recipe.recipeYield),
+        prepTime: formatIsoDuration(recipe.prepTime),
+        cookTime: formatIsoDuration(recipe.cookTime),
+        ingredients,
+        instructions,
+      };
+    } catch {
+      // Ignore malformed JSON-LD blocks and continue scanning
+    }
+  }
+
+  return null;
+}
+
+export function stripHtmlToReadableText(html: string, maxChars = 18000): string {
+  const cleaned = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return cleaned.slice(0, maxChars);
+}
+
+export async function fetchPageHtml(url: string, timeoutMs = 10000): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (compatible; OurKitchenNotebook/1.0; +https://github.com/recipe-website)',
+        Accept: 'text/html,application/xhtml+xml',
+      },
+      redirect: 'follow',
+    });
+
+    if (!response.ok) return null;
+    return await response.text();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
