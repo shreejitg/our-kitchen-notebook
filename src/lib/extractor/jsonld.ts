@@ -1,3 +1,8 @@
+export interface InstructionSection {
+  name: string | null;
+  steps: string[];
+}
+
 export interface ExtractedJsonLdRecipe {
   name?: string;
   servings: number | null;
@@ -5,6 +10,7 @@ export interface ExtractedJsonLdRecipe {
   cookTime: string;
   ingredients: string[];
   instructions: string[];
+  instructionSections: InstructionSection[];
 }
 
 /**
@@ -123,6 +129,78 @@ function flattenInstructions(raw: unknown): string[] {
 }
 
 /**
+ * Preserves HowToSection headers (e.g. "Instant Pot Method" vs "Stovetop Method")
+ * so the LLM can deterministically select ONLY the Instant Pot instructions.
+ */
+function extractInstructionSections(raw: unknown): InstructionSection[] {
+  if (!raw) return [];
+
+  if (typeof raw === 'string') {
+    const steps = flattenInstructions(raw);
+    return steps.length > 0 ? [{ name: null, steps }] : [];
+  }
+
+  if (!Array.isArray(raw)) return [];
+
+  const sections: InstructionSection[] = [];
+  let looseSteps: string[] = [];
+
+  const flushLoose = () => {
+    if (looseSteps.length > 0) {
+      sections.push({ name: null, steps: looseSteps });
+      looseSteps = [];
+    }
+  };
+
+  for (const entry of raw) {
+    if (typeof entry === 'string') {
+      const cleaned = decodeBasicEntities(entry);
+      if (cleaned) looseSteps.push(cleaned);
+    } else if (entry && typeof entry === 'object') {
+      const obj = entry as Record<string, unknown>;
+      if (Array.isArray(obj.itemListElement)) {
+        flushLoose();
+        const sectionName =
+          typeof obj.name === 'string' ? decodeBasicEntities(obj.name) || null : null;
+        const steps = flattenInstructions(obj.itemListElement);
+        if (steps.length > 0) {
+          sections.push({ name: sectionName, steps });
+        }
+      } else if (typeof obj.text === 'string') {
+        const cleaned = decodeBasicEntities(obj.text);
+        if (cleaned) looseSteps.push(cleaned);
+      } else if (typeof obj.name === 'string') {
+        const cleaned = decodeBasicEntities(obj.name);
+        if (cleaned) looseSteps.push(cleaned);
+      }
+    }
+  }
+
+  flushLoose();
+  return sections;
+}
+
+export function formatInstructionsForPrompt(extracted: ExtractedJsonLdRecipe): string {
+  const hasNamedSection = extracted.instructionSections.some((s) => Boolean(s.name));
+  if (!hasNamedSection) {
+    return extracted.instructions.map((s, idx) => `  ${idx + 1}. ${s}`).join('\n');
+  }
+
+  const lines: string[] = [];
+  for (const section of extracted.instructionSections) {
+    if (section.name) {
+      lines.push(`  [Section: ${section.name}]`);
+    } else {
+      lines.push(`  [Section: General]`);
+    }
+    section.steps.forEach((step, idx) => {
+      lines.push(`    ${idx + 1}. ${step}`);
+    });
+  }
+  return lines.join('\n');
+}
+
+/**
  * Extracts schema.org/Recipe JSON-LD metadata from a recipe blog's HTML.
  */
 export function extractJsonLdRecipeFromHtml(html: string): ExtractedJsonLdRecipe | null {
@@ -145,7 +223,8 @@ export function extractJsonLdRecipeFromHtml(html: string): ExtractedJsonLdRecipe
             .filter(Boolean)
         : [];
 
-      const instructions = flattenInstructions(recipe.recipeInstructions);
+      const instructionSections = extractInstructionSections(recipe.recipeInstructions);
+      const instructions = instructionSections.flatMap((s) => s.steps);
 
       return {
         name: typeof recipe.name === 'string' ? decodeBasicEntities(recipe.name) : undefined,
@@ -154,6 +233,7 @@ export function extractJsonLdRecipeFromHtml(html: string): ExtractedJsonLdRecipe
         cookTime: formatIsoDuration(recipe.cookTime),
         ingredients,
         instructions,
+        instructionSections,
       };
     } catch {
       // Ignore malformed JSON-LD blocks and continue scanning

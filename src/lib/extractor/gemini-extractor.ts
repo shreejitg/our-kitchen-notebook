@@ -6,6 +6,7 @@ import { parseNumericQuantity } from '@/lib/recipes/portion';
 import {
   extractJsonLdRecipeFromHtml,
   fetchPageHtml,
+  formatInstructionsForPrompt,
   stripHtmlToReadableText,
 } from './jsonld';
 
@@ -311,10 +312,10 @@ export async function testGeminiConnection(): Promise<GeminiHealthResult> {
 
 const SHARED_INSTRUCTIONS = `You are structuring a home-cooked recipe for a clean, readable family cookbook.
 - INGREDIENTS: Extract EVERY ingredient mentioned in the source AND in the user's Notes (especially for video/manual recipes). Use clean numeric quantities (qty) as decimals (e.g., 0.5 for 1/2, 1.5 for 1 1/2) so portion scaling works accurately. Use null only for "to taste" or unquantified garnish.
-- APPLY NOTES DIRECTLY: Fold ALL adjustments from the user's Notes directly into the canonical ingredient quantities/items and cooking steps (e.g., if Notes say "Double ginger, garlic, tomato, onions, water and 1.5x spices", calculate and output the actual doubled/1.5x quantities; if Notes say "Needed 2x salt", double the salt). Do NOT mention "originally", "tweaks", or "modifications".
-- COHERENT, REFINED STEPS: Write crisp, readable, chronological cooking steps (prep -> temper/sauté -> pressure cook/simmer -> finish/serve) that preserve EVERY exact measurement, Instant Pot mode (e.g., Sauté Normal vs Sauté Low), lid/release timing, temperature cue, and practical tip from the user's Notes.
+- INSTANT POT FIRST / SINGLE METHOD ONLY: Whenever a source provides multiple cooking methods (e.g., [Section: Stovetop / Saucepan / Skillet] AND [Section: Instant Pot / Pressure Cooker]), extract ONLY the Instant Pot / Pressure Cooker method and completely discard all stovetop, saucepan, or skillet steps. If the source is stovetop-only while the user's Notes provide an Instant Pot adaptation, follow the user's Instant Pot Notes as authoritative.
+- APPLY NOTES DIRECTLY (SPECIFIC OVER BROAD): Layer ALL adjustments from the user's Notes directly into the canonical ingredient quantities/items and cooking steps. Specific explicit amounts override broad multipliers (e.g., if Notes say both "1/2 tsp chili powder keeps spice moderate" AND "1.5x spices", keep red chili powder at 0.5 tsp and scale the other spices 1.5x; if Notes say "Double ginger, garlic, tomato, onions, water", calculate and output the actual doubled quantities; if Notes say "Needed 2x salt", double the salt). Do NOT mention "originally", "tweaks", or "modifications".
+- COHERENT, REFINED STEPS: Write crisp, readable, chronological cooking steps (prep -> temper/sauté -> pressure cook/simmer -> finish/serve) that preserve EVERY exact measurement, Instant Pot mode (e.g., Sauté Normal vs Sauté Low), lid/release timing, temperature cue, and practical tip from the user's Notes. Omit blog filler/promotional text.
 - NO META FRAGMENTS AS STEPS: Never create a step out of meta-commentary like "~15-20 mins total (IP Sauté adaptation of Chef Ajay Chopra's recipe)". Put total time into prepTime/cookTime instead.
-- SINGLE COOKING METHOD ONLY: Keep ONLY the method matching the recipe title and Notes (e.g., for an "Instant Pot ..." recipe, omit duplicate stovetop instructions from blog JSON-LD).
 - Return strictly valid JSON matching the schema.`;
 
 /**
@@ -391,7 +392,7 @@ Base recipe extracted from website JSON-LD:
 - Ingredients:
 ${jsonLd.ingredients.map((i) => `  - ${i}`).join('\n')}
 - Instructions:
-${jsonLd.instructions.map((s, idx) => `  ${idx + 1}. ${s}`).join('\n')}
+${formatInstructionsForPrompt(jsonLd)}
 
 User's personal Notes from Google Doc:
 "${input.docNotes || 'None'}"`;

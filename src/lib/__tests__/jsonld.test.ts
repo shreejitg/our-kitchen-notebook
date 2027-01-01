@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractJsonLdRecipeFromHtml,
+  formatInstructionsForPrompt,
   formatIsoDuration,
   parseServingsFromYield,
 } from '../extractor/jsonld';
@@ -51,6 +52,40 @@ describe('jsonld extractor', () => {
       'Rinse lentils thoroughly.',
       'Stir in spinach & lemon.',
     ]);
+    expect(extracted?.instructionSections).toEqual([
+      { name: null, steps: ['Rinse lentils thoroughly.'] },
+      { name: 'Finish', steps: ['Stir in spinach & lemon.'] },
+    ]);
+  });
+
+  it('preserves multi-method section headers for Instant Pot vs Stovetop prompts', () => {
+    const html = `
+      <script type="application/ld+json">
+        {
+          "@type": "Recipe",
+          "name": "Dal Palak",
+          "recipeIngredient": ["1 cup lentils"],
+          "recipeInstructions": [
+            {
+              "@type": "HowToSection",
+              "name": "Stovetop Method",
+              "itemListElement": [{ "@type": "HowToStep", "text": "Boil in a saucepan." }]
+            },
+            {
+              "@type": "HowToSection",
+              "name": "Instant Pot Method",
+              "itemListElement": [{ "@type": "HowToStep", "text": "Pressure cook 8 min." }]
+            }
+          ]
+        }
+      </script>
+    `;
+
+    const extracted = extractJsonLdRecipeFromHtml(html)!;
+    const formatted = formatInstructionsForPrompt(extracted);
+    expect(formatted).toContain('[Section: Stovetop Method]');
+    expect(formatted).toContain('[Section: Instant Pot Method]');
+    expect(formatted).toContain('Pressure cook 8 min.');
   });
 
   it('formats ISO durations and parses servings safely', () => {
