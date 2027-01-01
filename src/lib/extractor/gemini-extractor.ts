@@ -30,6 +30,14 @@ export interface ExtractionResult {
     | 'video+gemini'
     | 'notes+gemini'
     | 'notes';
+  warning?: string;
+}
+
+export interface GeminiHealthResult {
+  configured: boolean;
+  model: string;
+  ok: boolean;
+  error?: string;
 }
 
 export function computeDocSyncHash(input: {
@@ -189,11 +197,54 @@ function parseIngredientLineDeterministically(line: string): Ingredient {
   return { qty: null, unit: '', item: cleaned, modification: null };
 }
 
-function buildNotesFallback(docNotes: string): ExtractionResult {
-  const sentences = docNotes
-    .split(/(?<=[.;])\s+|\r?\n+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+/**
+ * Splits notes into coherent sentences/clauses WITHOUT breaking inside parentheses
+ * or truncating parenthetical meta-notes (e.g., `(IP adaptation; skip pressure cooking)`).
+ */
+export function splitNotesCoherently(docNotes: string): string[] {
+  const cleaned = docNotes.replace(/\r\n/g, '\n').trim();
+  if (!cleaned) return [];
+
+  const parts: string[] = [];
+  let current = '';
+  let parenDepth = 0;
+
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned[i];
+    if (ch === '(') parenDepth += 1;
+    else if (ch === ')' && parenDepth > 0) parenDepth -= 1;
+
+    if (parenDepth === 0 && (ch === '\n' || ch === '.')) {
+      if (ch === '.') {
+        const next = cleaned[i + 1];
+        // Don't split decimals (e.g., 2.5) or abbreviations followed by lowercase
+        if (next && /\d/.test(next)) {
+          current += ch;
+          continue;
+        }
+        if (next && !/\s/.test(next)) {
+          current += ch;
+          continue;
+        }
+        current += ch;
+      }
+      const trimmed = current.trim();
+      if (trimmed) parts.push(trimmed);
+      current = '';
+      continue;
+    }
+
+    current += ch;
+  }
+
+  const tail = current.trim();
+  if (tail) parts.push(tail);
+
+  return parts;
+}
+
+export function buildNotesFallback(docNotes: string, warning?: string): ExtractionResult {
+  const sentences = splitNotesCoherently(docNotes);
 
   return {
     baseServings: 4,
@@ -202,22 +253,69 @@ function buildNotesFallback(docNotes: string): ExtractionResult {
     ingredients: [],
     steps: sentences.map((text) => ({ text, modification: null })),
     method: 'notes',
+    ...(warning ? { warning } : {}),
   };
 }
 
-function getGeminiClient(): GoogleGenAI | null {
+export function isGeminiConfigured(): boolean {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'your-google-ai-studio-gemini-api-key') {
-    return null;
-  }
-  return new GoogleGenAI({ apiKey });
+  return Boolean(apiKey && apiKey.trim() && apiKey !== 'your-google-ai-studio-gemini-api-key');
 }
 
-const SHARED_INSTRUCTIONS = `You are structuring a home-cooked recipe for a personal family cookbook.
-- Keep all base ingredients with clean numeric quantities (qty) for portion scaling, using decimals (e.g., 0.5 for 1/2, 1.5 for 1 1/2). Use null only for "to taste".
-- Apply ALL adjustments from the user's personal Notes directly into the final ingredient quantities/items and step-by-step instructions as if they were the canonical recipe (e.g., if Notes say "Needed 2x salt", put the doubled salt qty directly in the ingredient; if Notes say "Double onions, tomato, water and 1.5x spices", output the doubled/1.5x amounts directly; fold Instant Pot timing or thinning instructions straight into the step text).
-- Do NOT frame anything as a "tweak", "modification", or comparison to the original recipe.
-- Do not fabricate unrelated dishes. Return strictly valid JSON matching the schema.`;
+function getGeminiClient(): GoogleGenAI | null {
+  if (!isGeminiConfigured()) return null;
+  return new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY!.trim() });
+}
+
+function formatError(err: unknown): string {
+  if (err instanceof Error) return err.message.slice(0, 300);
+  return String(err).slice(0, 300);
+}
+
+/**
+ * Lightweight health check verifying GEMINI_API_KEY and configured model live.
+ */
+export async function testGeminiConnection(): Promise<GeminiHealthResult> {
+  const model = getGeminiModel();
+  const ai = getGeminiClient();
+  if (!ai) {
+    return {
+      configured: false,
+      model,
+      ok: false,
+      error: 'GEMINI_API_KEY is not set in environment variables.',
+    };
+  }
+
+  try {
+    const response = await ai.models.generateContent({
+      model,
+      contents: 'Reply with the single word OK.',
+    });
+    const text = (response.text || '').trim();
+    return {
+      configured: true,
+      model,
+      ok: Boolean(text),
+      ...(text ? {} : { error: 'Gemini returned an empty response.' }),
+    };
+  } catch (err) {
+    return {
+      configured: true,
+      model,
+      ok: false,
+      error: formatError(err),
+    };
+  }
+}
+
+const SHARED_INSTRUCTIONS = `You are structuring a home-cooked recipe for a clean, readable family cookbook.
+- INGREDIENTS: Extract EVERY ingredient mentioned in the source AND in the user's Notes (especially for video/manual recipes). Use clean numeric quantities (qty) as decimals (e.g., 0.5 for 1/2, 1.5 for 1 1/2) so portion scaling works accurately. Use null only for "to taste" or unquantified garnish.
+- APPLY NOTES DIRECTLY: Fold ALL adjustments from the user's Notes directly into the canonical ingredient quantities/items and cooking steps (e.g., if Notes say "Double ginger, garlic, tomato, onions, water and 1.5x spices", calculate and output the actual doubled/1.5x quantities; if Notes say "Needed 2x salt", double the salt). Do NOT mention "originally", "tweaks", or "modifications".
+- COHERENT, REFINED STEPS: Write crisp, readable, chronological cooking steps (prep -> temper/sauté -> pressure cook/simmer -> finish/serve) that preserve EVERY exact measurement, Instant Pot mode (e.g., Sauté Normal vs Sauté Low), lid/release timing, temperature cue, and practical tip from the user's Notes.
+- NO META FRAGMENTS AS STEPS: Never create a step out of meta-commentary like "~15-20 mins total (IP Sauté adaptation of Chef Ajay Chopra's recipe)". Put total time into prepTime/cookTime instead.
+- SINGLE COOKING METHOD ONLY: Keep ONLY the method matching the recipe title and Notes (e.g., for an "Instant Pot ..." recipe, omit duplicate stovetop instructions from blog JSON-LD).
+- Return strictly valid JSON matching the schema.`;
 
 /**
  * Extracts structured ingredients, portions, preparation steps, and personal
@@ -228,6 +326,11 @@ export async function extractStructuredRecipe(
 ): Promise<ExtractionResult> {
   const ai = getGeminiClient();
   const model = getGeminiModel();
+  const warnings: string[] = [];
+
+  if (!ai) {
+    warnings.push('GEMINI_API_KEY is not configured.');
+  }
 
   // Case 1: Video link (e.g. YouTube)
   if (input.sourceType === 'video' && input.sourceUrl) {
@@ -239,7 +342,7 @@ Target recipe title: "${input.title}"
 Video link label / timestamp hint: "${input.sourceLabel || 'Video'}"
 User's personal Notes (often contains exact Instant Pot adaptation): "${input.docNotes || 'None'}"
 
-IMPORTANT: A single YouTube video may contain multiple recipes. Focus ONLY on "${input.title}" (around "${input.sourceLabel || 'the relevant segment'}"). Return the full structured ingredients and step-by-step instructions with the user's Notes folded directly into the recipe.`;
+IMPORTANT: A single YouTube video may contain multiple recipes. Focus ONLY on "${input.title}" (around "${input.sourceLabel || 'the relevant segment'}"). Return the full structured ingredients and refined, coherent step-by-step instructions preserving every detail from the user's Notes.`;
 
         const response = await ai.models.generateContent({
           model,
@@ -254,7 +357,7 @@ IMPORTANT: A single YouTube video may contain multiple recipes. Focus ONLY on "$
           ],
           config: {
             responseMimeType: 'application/json',
-            responseJsonSchema: RECIPE_RESPONSE_SCHEMA,
+            responseSchema: RECIPE_RESPONSE_SCHEMA,
           },
         });
 
@@ -262,8 +365,9 @@ IMPORTANT: A single YouTube video may contain multiple recipes. Focus ONLY on "$
         if (parsed && (parsed.ingredients.length > 0 || parsed.steps.length > 0)) {
           return { ...parsed, method: 'video+gemini' };
         }
-      } catch {
-        // Fall through to notes-only extraction
+        warnings.push('video+gemini returned empty ingredients/steps.');
+      } catch (err) {
+        warnings.push(`video+gemini failed: ${formatError(err)}`);
       }
     }
   }
@@ -297,7 +401,7 @@ User's personal Notes from Google Doc:
               contents: prompt,
               config: {
                 responseMimeType: 'application/json',
-                responseJsonSchema: RECIPE_RESPONSE_SCHEMA,
+                responseSchema: RECIPE_RESPONSE_SCHEMA,
               },
             });
 
@@ -305,8 +409,9 @@ User's personal Notes from Google Doc:
             if (parsed && (parsed.ingredients.length > 0 || parsed.steps.length > 0)) {
               return { ...parsed, method: 'jsonld+gemini' };
             }
-          } catch {
-            // Fall through to deterministic JSON-LD result
+            warnings.push('jsonld+gemini returned empty ingredients/steps.');
+          } catch (err) {
+            warnings.push(`jsonld+gemini failed: ${formatError(err)}`);
           }
         }
 
@@ -318,6 +423,7 @@ User's personal Notes from Google Doc:
           ingredients: jsonLd.ingredients.map(parseIngredientLineDeterministically),
           steps: jsonLd.instructions.map((text) => ({ text, modification: null })),
           method: 'jsonld',
+          ...(warnings.length ? { warning: warnings.join(' | ') } : {}),
         };
       }
 
@@ -338,7 +444,7 @@ ${textExcerpt}`;
             contents: prompt,
             config: {
               responseMimeType: 'application/json',
-              responseJsonSchema: RECIPE_RESPONSE_SCHEMA,
+              responseSchema: RECIPE_RESPONSE_SCHEMA,
             },
           });
 
@@ -346,8 +452,9 @@ ${textExcerpt}`;
           if (parsed && (parsed.ingredients.length > 0 || parsed.steps.length > 0)) {
             return { ...parsed, method: 'html+gemini' };
           }
-        } catch {
-          // Fall through to notes extraction
+          warnings.push('html+gemini returned empty ingredients/steps.');
+        } catch (err) {
+          warnings.push(`html+gemini failed: ${formatError(err)}`);
         }
       }
     }
@@ -358,7 +465,7 @@ ${textExcerpt}`;
     try {
       const prompt = `${SHARED_INSTRUCTIONS}
 
-We could not fetch the external source directly. Build the structured recipe using the title and the user's detailed Notes below (which often contain the full adapted ingredients & instructions).
+We could not fetch the external source directly. Build the complete structured recipe using the title and the user's detailed Notes below. Extract every ingredient with numeric qty/unit, put total timing into prepTime/cookTime, and rewrite the Notes into refined, coherent, chronological cooking steps preserving every exact detail.
 
 Recipe title: "${input.title}"
 User's Notes:
@@ -369,18 +476,23 @@ User's Notes:
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
-          responseJsonSchema: RECIPE_RESPONSE_SCHEMA,
+          responseSchema: RECIPE_RESPONSE_SCHEMA,
         },
       });
 
       const parsed = response.text ? sanitizeGeminiOutput(JSON.parse(response.text)) : null;
       if (parsed && (parsed.ingredients.length > 0 || parsed.steps.length > 0)) {
-        return { ...parsed, method: 'notes+gemini' };
+        return {
+          ...parsed,
+          method: 'notes+gemini',
+          ...(warnings.length ? { warning: warnings.join(' | ') } : {}),
+        };
       }
-    } catch {
-      // Fall through to deterministic notes fallback
+      warnings.push('notes+gemini returned empty ingredients/steps.');
+    } catch (err) {
+      warnings.push(`notes+gemini failed: ${formatError(err)}`);
     }
   }
 
-  return buildNotesFallback(input.docNotes);
+  return buildNotesFallback(input.docNotes, warnings.length ? warnings.join(' | ') : undefined);
 }

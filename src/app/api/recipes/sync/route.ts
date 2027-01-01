@@ -10,7 +10,10 @@ import { detectSourceType, parseAutomationDocMarkdown } from '@/lib/sync/doc-par
 import {
   computeDocSyncHash,
   extractStructuredRecipe,
+  isGeminiConfigured,
+  testGeminiConnection,
 } from '@/lib/extractor/gemini-extractor';
+import { getGeminiModel } from '@/lib/supabase/config';
 import {
   findExistingRecipeForSync,
   replaceKitchenTips,
@@ -18,6 +21,23 @@ import {
 } from '@/lib/recipes/service';
 
 export const maxDuration = 60;
+
+/**
+ * Authenticated Gemini health check endpoint (Bearer SYNC_API_KEY or allowlisted session).
+ */
+export async function GET(request: Request) {
+  const auth = await requireMutationAuth(request);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
+  const gemini = await testGeminiConnection();
+  return NextResponse.json({
+    ok: gemini.ok,
+    actor: auth.actor,
+    gemini,
+  });
+}
 
 interface NormalizedSyncCandidate {
   title: string;
@@ -114,6 +134,8 @@ export async function POST(request: Request) {
       skipped: 0,
       failed: 0,
       tipsSynced: 0,
+      geminiConfigured: isGeminiConfigured(),
+      geminiModel: getGeminiModel(),
       results: [],
     };
 
@@ -150,6 +172,7 @@ export async function POST(request: Request) {
         let ingredients = candidate.providedIngredients ?? [];
         let steps = candidate.providedSteps ?? [];
         let extractionMethod: SyncItemResult['extractionMethod'] = 'provided';
+        let extractionWarning: string | undefined;
 
         if (!candidate.providedIngredients || !candidate.providedSteps) {
           const extracted = await extractStructuredRecipe({
@@ -165,6 +188,7 @@ export async function POST(request: Request) {
           ingredients = extracted.ingredients;
           steps = extracted.steps;
           extractionMethod = extracted.method;
+          extractionWarning = extracted.warning;
         }
 
         const { recipe, action } = await upsertSyncedRecipe(
@@ -199,6 +223,7 @@ export async function POST(request: Request) {
           slug: recipe.slug,
           action,
           extractionMethod,
+          ...(extractionWarning ? { warning: extractionWarning } : {}),
         });
       } catch (err) {
         summary.failed += 1;

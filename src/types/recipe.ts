@@ -146,6 +146,7 @@ export interface SyncItemResult {
   action: 'created' | 'updated' | 'notes_updated' | 'skipped' | 'failed';
   extractionMethod?: 'jsonld+gemini' | 'html+gemini' | 'jsonld' | 'video+gemini' | 'notes+gemini' | 'notes' | 'provided';
   message?: string;
+  warning?: string;
 }
 
 export interface SyncSummary {
@@ -157,5 +158,7 @@ export interface SyncSummary {
   skipped: number;
   failed: number;
   tipsSynced: number;
+  geminiConfigured?: boolean;
+  geminiModel?: string;
   results: SyncItemResult[];
 }

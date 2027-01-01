@@ -20,7 +20,7 @@
 
 var DEFAULT_DOC_ID = '1GjtnjY8yo2eSSBrSvIeMbs_Fg1-SmbI4Yzwr7MGKoEk';
 
-function syncRecipesFromDoc() {
+function syncRecipesFromDoc(force) {
   var props = PropertiesService.getScriptProperties();
   var appUrl = (props.getProperty('APP_URL') || '').replace(/\/+$/, '');
   var apiKey = props.getProperty('SYNC_API_KEY') || '';
@@ -66,13 +66,14 @@ function syncRecipesFromDoc() {
 
   var syncResponse = UrlFetchApp.fetch(appUrl + '/api/recipes/sync', {
     method: 'post',
-    contentType: 'application/json',
+    contentType: 'application/json; charset=utf-8',
     headers: {
       Authorization: 'Bearer ' + apiKey,
     },
     payload: JSON.stringify({
       markdown: markdown,
       source: 'google-apps-script',
+      force: Boolean(force),
     }),
     muteHttpExceptions: true,
   });
@@ -87,7 +88,11 @@ function syncRecipesFromDoc() {
 }
 
 function testSyncNow() {
-  syncRecipesFromDoc();
+  syncRecipesFromDoc(false);
+}
+
+function forceResyncNow() {
+  syncRecipesFromDoc(true);
 }
 
 function setupSundayTrigger() {
