@@ -30,9 +30,17 @@ function syncRecipesFromDoc() {
     throw new Error('Missing APP_URL or SYNC_API_KEY in Script Properties.');
   }
 
-  // Export Google Doc as Markdown so native `Tried?` checkboxes serialize as [x] / [ ]
+  // Touch DriveApp so Apps Script automatically requests the Google Drive OAuth
+  // scope for ScriptApp.getOAuthToken() (without this, the token lacks Drive scope
+  // and export returns HTTP 401).
+  var docName = DriveApp.getFileById(docId).getName();
+
+  // Export via the Google Drive v3 API as Markdown so native `Tried?` checkboxes
+  // serialize as [x] / [ ].
   var exportUrl =
-    'https://docs.google.com/document/d/' + encodeURIComponent(docId) + '/export?format=md';
+    'https://www.googleapis.com/drive/v3/files/' +
+    encodeURIComponent(docId) +
+    '/export?mimeType=text%2Fmarkdown';
 
   var docResponse = UrlFetchApp.fetch(exportUrl, {
     method: 'get',
@@ -44,7 +52,9 @@ function syncRecipesFromDoc() {
 
   if (docResponse.getResponseCode() !== 200) {
     throw new Error(
-      'Failed to export Google Doc (HTTP ' +
+      'Failed to export Google Doc "' +
+        docName +
+        '" (HTTP ' +
         docResponse.getResponseCode() +
         '): ' +
         docResponse.getContentText()
@@ -52,6 +62,7 @@ function syncRecipesFromDoc() {
   }
 
   var markdown = docResponse.getContentText('UTF-8');
+  Logger.log('Exported "%s" (%s chars).', docName, markdown.length);
 
   var syncResponse = UrlFetchApp.fetch(appUrl + '/api/recipes/sync', {
     method: 'post',

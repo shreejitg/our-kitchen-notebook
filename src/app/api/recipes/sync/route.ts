@@ -17,6 +17,8 @@ import {
   upsertSyncedRecipe,
 } from '@/lib/recipes/service';
 
+export const maxDuration = 60;
+
 interface NormalizedSyncCandidate {
   title: string;
   sourceUrl: string | null;
