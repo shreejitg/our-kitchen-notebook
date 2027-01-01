@@ -6,6 +6,7 @@ import { LogOut, Plus, RefreshCw, User } from 'lucide-react';
 import type { EditorSession } from '@/lib/auth/guard';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { ThemeToggle } from './ThemeToggle';
+import { BrandMark } from './BrandMark';
 
 interface SiteHeaderProps {
   session: EditorSession;
@@ -28,13 +29,16 @@ export function SiteHeader({ session }: SiteHeaderProps) {
   return (
     <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-sm">
       <div className="max-w-5xl mx-auto px-5 sm:px-8 lg:px-10 py-4 flex items-center justify-between gap-4">
-        <Link href="/" className="group min-w-0">
-          <div className="font-editorial text-2xl sm:text-[1.75rem] leading-none tracking-tight text-[var(--text)] group-hover:text-[var(--accent)] transition">
-            Our Kitchen Notebook
+        <Link href="/" className="group flex items-center gap-3 min-w-0">
+          <BrandMark />
+          <div className="min-w-0">
+            <div className="font-editorial text-2xl sm:text-[1.75rem] leading-none tracking-tight text-[var(--text)] group-hover:text-[var(--accent)] transition truncate">
+              Our Kitchen Notebook
+            </div>
+            <p className="hidden sm:block text-xs text-[var(--muted)] mt-1">
+              Tried recipes &amp; kitchen notes
+            </p>
           </div>
-          <p className="hidden sm:block text-xs text-[var(--muted)] mt-1">
-            Tried recipes &amp; kitchen notes
-          </p>
         </Link>
 
         <nav className="flex items-center gap-2 shrink-0">

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Our Kitchen Notebook">
+  <defs>
+    <linearGradient id="okn-warm" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#D46F1A" />
+      <stop offset="100%" stop-color="#9A3F06" />
+    </linearGradient>
+  </defs>
+
+  <!-- Warm terracotta-amber badge -->
+  <rect x="0" y="0" width="32" height="32" rx="8" fill="url(#okn-warm)" />
+  <rect x="0.75" y="0.75" width="30.5" height="30.5" rx="7.25" fill="none" stroke="#FDE68A" stroke-opacity="0.22" stroke-width="1" />
+
+  <!-- Home: pitched gable roof -->
+  <path
+    d="M6.5 13.5 L16 5.8 L25.5 13.5"
+    fill="none"
+    stroke="#FAF8F4"
+    stroke-width="2.1"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Kitchen & Warmth: soft rising steam wisps -->
+  <path
+    d="M13.2 15.6 C12.2 14.3, 14.2 13.2, 13.2 11.7"
+    fill="none"
+    stroke="#FDE68A"
+    stroke-width="1.5"
+    stroke-linecap="round"
+  />
+  <path
+    d="M18.8 15.6 C17.8 14.3, 19.8 13.2, 18.8 11.7"
+    fill="none"
+    stroke="#FDE68A"
+    stroke-width="1.5"
+    stroke-linecap="round"
+  />
+
+  <!-- Notebook: open recipe book pages with spine -->
+  <path
+    d="M8.5 17.8 C11.4 17.1, 13.9 17.5, 16 19.1 C18.1 17.5, 20.6 17.1, 23.5 17.8 L23.5 24.4 C20.6 23.7, 18.1 24.1, 16 25.5 C13.9 24.1, 11.4 23.7, 8.5 24.4 Z"
+    fill="#FAF8F4"
+    fill-opacity="0.22"
+    stroke="#FAF8F4"
+    stroke-width="1.8"
+    stroke-linejoin="round"
+  />
+  <line
+    x1="16"
+    y1="19.1"
+    x2="16"
+    y2="25.3"
+    stroke="#FAF8F4"
+    stroke-width="1.6"
+    stroke-linecap="round"
+  />
+</svg>
