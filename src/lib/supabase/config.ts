@@ -26,8 +26,15 @@ export function getEnvAllowedEditorEmails(): string[] {
     .filter(Boolean);
 }
 
+const RETIRED_GEMINI_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.0-flash']);
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
 export function getGeminiModel(): string {
-  return process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const configured = (process.env.GEMINI_MODEL || '').trim();
+  if (!configured || RETIRED_GEMINI_MODELS.has(configured)) {
+    return DEFAULT_GEMINI_MODEL;
+  }
+  return configured;
 }
 
 export function isUuid(value: string): boolean {
