@@ -14,7 +14,12 @@ import {
   X,
 } from 'lucide-react';
 import type { EditorNotification, KitchenTip, Recipe } from '@/types/recipe';
-import { filterRecipes, getDistinctRegions } from '@/lib/recipes/search';
+import { filterRecipes } from '@/lib/recipes/search';
+import {
+  buildRegionFilterTree,
+  formatRegionDisplay,
+  parseRegionHierarchy,
+} from '@/lib/recipes/regions';
 
 interface RecipeLibraryProps {
   recipes: Recipe[];
@@ -43,7 +48,14 @@ export function RecipeLibrary({
   const [selectedRegion, setSelectedRegion] = useState('All');
   const [tipsOpen, setTipsOpen] = useState(false);
 
-  const regions = useMemo(() => ['All', ...getDistinctRegions(recipes)], [recipes]);
+  const regionTree = useMemo(
+    () => buildRegionFilterTree(recipes.map((r) => r.region)),
+    [recipes]
+  );
+  const selectedParsed = useMemo(
+    () => (selectedRegion === 'All' ? null : parseRegionHierarchy(selectedRegion)),
+    [selectedRegion]
+  );
   const filtered = useMemo(
     () => filterRecipes(recipes, query, selectedRegion),
     [recipes, query, selectedRegion]
@@ -110,29 +122,121 @@ export function RecipeLibrary({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            {regions.map((region) => {
-              const active = selectedRegion === region;
-              return (
+        <div className="space-y-2.5">
+          {/* Row 1: Countries (India first with granular drill-down; others at country level) */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              <button
+                type="button"
+                onClick={() => setSelectedRegion('All')}
+                className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium border transition cursor-pointer ${
+                  selectedRegion === 'All'
+                    ? 'bg-[var(--text)] text-[var(--bg)] border-transparent'
+                    : 'bg-[var(--surface)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                All
+              </button>
+              {regionTree.countries.map((country) => {
+                const active = selectedParsed?.country === country;
+                return (
+                  <button
+                    key={country}
+                    type="button"
+                    onClick={() => setSelectedRegion(country)}
+                    className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium border transition cursor-pointer ${
+                      active
+                        ? 'bg-[var(--text)] text-[var(--bg)] border-transparent'
+                        : 'bg-[var(--surface)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    {country}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="text-xs text-[var(--muted)] tabular-nums shrink-0">
+              {filtered.length} {filtered.length === 1 ? 'recipe' : 'recipes'}
+            </span>
+          </div>
+
+          {/* Row 2: Indian Sub-Regions (only when India is active) */}
+          {selectedParsed?.country === 'India' && regionTree.indiaSubregions.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pl-1">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--muted)] mr-1 shrink-0">
+                India:
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedRegion('India')}
+                className={`shrink-0 px-3 py-1 rounded-full text-xs border transition cursor-pointer ${
+                  !selectedParsed.subregion
+                    ? 'bg-[var(--accent)] text-white border-transparent font-medium'
+                    : 'bg-[var(--surface-subtle)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)]'
+                }`}
+              >
+                All India
+              </button>
+              {regionTree.indiaSubregions.map((sub) => {
+                const path = `India > ${sub}`;
+                const active = selectedParsed.subregion === sub;
+                return (
+                  <button
+                    key={path}
+                    type="button"
+                    onClick={() => setSelectedRegion(path)}
+                    className={`shrink-0 px-3 py-1 rounded-full text-xs border transition cursor-pointer ${
+                      active
+                        ? 'bg-[var(--accent)] text-white border-transparent font-medium'
+                        : 'bg-[var(--surface-subtle)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    {sub}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Row 3: Indian States / Regional Styles (only when an Indian sub-region is active) */}
+          {selectedParsed?.country === 'India' &&
+            selectedParsed.subregion &&
+            (regionTree.indiaStatesBySubregion[selectedParsed.subregion]?.length ?? 0) > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pl-1">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--muted)] mr-1 shrink-0">
+                  {selectedParsed.subregion}:
+                </span>
                 <button
-                  key={region}
                   type="button"
-                  onClick={() => setSelectedRegion(region)}
-                  className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium border transition cursor-pointer ${
-                    active
-                      ? 'bg-[var(--text)] text-[var(--bg)] border-transparent'
-                      : 'bg-[var(--surface)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)] hover:border-[var(--border-strong)]'
+                  onClick={() => setSelectedRegion(`India > ${selectedParsed.subregion}`)}
+                  className={`shrink-0 px-3 py-1 rounded-full text-xs border transition cursor-pointer ${
+                    !selectedParsed.state
+                      ? 'bg-[var(--tag-bg)] text-[var(--tag-text)] border-[var(--accent)]/40 font-medium'
+                      : 'bg-[var(--surface)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)]'
                   }`}
                 >
-                  {region}
+                  All {selectedParsed.subregion}
                 </button>
-              );
-            })}
-          </div>
-          <span className="text-xs text-[var(--muted)] tabular-nums shrink-0">
-            {filtered.length} {filtered.length === 1 ? 'recipe' : 'recipes'}
-          </span>
+                {regionTree.indiaStatesBySubregion[selectedParsed.subregion].map((st) => {
+                  const path = `India > ${selectedParsed.subregion} > ${st}`;
+                  const active = selectedParsed.state === st;
+                  return (
+                    <button
+                      key={path}
+                      type="button"
+                      onClick={() => setSelectedRegion(path)}
+                      className={`shrink-0 px-3 py-1 rounded-full text-xs border transition cursor-pointer ${
+                        active
+                          ? 'bg-[var(--tag-bg)] text-[var(--tag-text)] border-[var(--accent)]/40 font-medium'
+                          : 'bg-[var(--surface)] text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
         </div>
       </section>
 
@@ -178,7 +282,7 @@ export function RecipeLibrary({
           <p className="text-sm text-[var(--muted)] max-w-md mx-auto">
             {recipes.length === 0
               ? 'No tried recipes have been synced yet. Check off “Tried?” in your Google Doc and run Sync.'
-              : `No recipes matched "${query}"${selectedRegion !== 'All' ? ` in ${selectedRegion}` : ''}.`}
+              : `No recipes matched "${query}"${selectedRegion !== 'All' ? ` in ${formatRegionDisplay(selectedRegion)}` : ''}.`}
           </p>
           {(query || selectedRegion !== 'All') && (
             <button
@@ -223,7 +327,7 @@ export function RecipeLibrary({
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
                     <span className="uppercase tracking-[0.08em] font-medium truncate">
-                      {recipe.region || 'Home Kitchen'}
+                      {formatRegionDisplay(recipe.region) || 'Home Kitchen'}
                     </span>
                     <span className="inline-flex items-center gap-1 shrink-0">
                       {recipe.source_type === 'video' ? (

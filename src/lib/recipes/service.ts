@@ -15,6 +15,7 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { DEMO_RECIPES, DEMO_TIPS } from './demo-data';
 import { filterRecipes } from './search';
 import { ensureUniqueSlug } from './slug';
+import { normalizeRegionTag } from './regions';
 
 export interface ListRecipesResult {
   recipes: Recipe[];
@@ -134,7 +135,7 @@ export async function createRecipe(
       source_label: input.source_label ?? null,
       source_type: input.source_type ?? 'manual',
       flavor_profile: input.flavor_profile ?? '',
-      region: input.region ?? '',
+      region: normalizeRegionTag(input.region),
       why_to_try: input.why_to_try ?? '',
       base_servings: input.base_servings ?? 4,
       prep_time: input.prep_time ?? '',
@@ -171,7 +172,7 @@ export async function updateRecipeById(
   if (patch.source_label !== undefined) updatePayload.source_label = patch.source_label;
   if (patch.source_type !== undefined) updatePayload.source_type = patch.source_type;
   if (patch.flavor_profile !== undefined) updatePayload.flavor_profile = patch.flavor_profile;
-  if (patch.region !== undefined) updatePayload.region = patch.region;
+  if (patch.region !== undefined) updatePayload.region = normalizeRegionTag(patch.region);
   if (patch.why_to_try !== undefined) updatePayload.why_to_try = patch.why_to_try;
   if (patch.base_servings !== undefined) updatePayload.base_servings = patch.base_servings;
   if (patch.prep_time !== undefined) updatePayload.prep_time = patch.prep_time;
@@ -299,7 +300,7 @@ export async function upsertSyncedRecipe(
         source_label: incoming.sourceLabel,
         source_type: incoming.sourceType,
         flavor_profile: incoming.flavorProfile,
-        region: incoming.region,
+        region: normalizeRegionTag(incoming.region),
         why_to_try: incoming.whyToTry,
         base_servings: incoming.baseServings,
         prep_time: incoming.prepTime,
@@ -350,7 +351,7 @@ export async function upsertSyncedRecipe(
       source_label: incoming.sourceLabel,
       source_type: incoming.sourceType,
       flavor_profile: incoming.flavorProfile,
-      region: incoming.region,
+      region: normalizeRegionTag(incoming.region),
       why_to_try: incoming.whyToTry,
       base_servings: incoming.baseServings,
       prep_time: incoming.prepTime,

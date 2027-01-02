@@ -17,12 +17,19 @@ describe('recipe search', () => {
     ]);
   });
 
-  it('filters by region and extracts distinct regions', () => {
-    const kerala = filterRecipes(DEMO_RECIPES, '', 'South Indian (Kerala)');
-    expect(kerala).toHaveLength(2);
+  it('filters hierarchically by region and matches region aliases in search', () => {
+    expect(filterRecipes(DEMO_RECIPES, '', 'India')).toHaveLength(4);
+    expect(filterRecipes(DEMO_RECIPES, '', 'India > South Indian')).toHaveLength(2);
+    expect(filterRecipes(DEMO_RECIPES, '', 'India > South Indian > Kerala')).toHaveLength(2);
+
+    // Keyword search for "indian" matches Kerala recipes too
+    expect(
+      filterRecipes(DEMO_RECIPES, 'indian').some((r) => r.slug === 'instant-pot-raw-mango-rasam')
+    ).toBe(true);
+
     expect(getDistinctRegions(DEMO_RECIPES)).toEqual([
-      'Indian',
-      'South Indian (Kerala)',
+      'India',
+      'India > South Indian > Kerala',
     ]);
   });
 });

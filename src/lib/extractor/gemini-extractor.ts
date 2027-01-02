@@ -9,6 +9,7 @@ import type {
 } from '@/types/recipe';
 import { getGeminiModel } from '@/lib/supabase/config';
 import { parseNumericQuantity } from '@/lib/recipes/portion';
+import { normalizeRegionTag, REGION_PROMPT_GUIDANCE } from '@/lib/recipes/regions';
 import type { VoiceEditProposal, VoiceNewRecipeDraft } from '@/lib/recipes/voice';
 import {
   extractJsonLdRecipeFromHtml,
@@ -646,7 +647,7 @@ const VOICE_NEW_RECIPE_SCHEMA = {
     },
     region: {
       type: Type.STRING,
-      description: 'Cuisine or region (e.g., "South Indian (Tamil Nadu)", "Indian", or "").',
+      description: REGION_PROMPT_GUIDANCE,
     },
     flavorProfile: {
       type: Type.STRING,
@@ -806,6 +807,7 @@ ${VOICE_CULINARY_CONTEXT}
 
 ${inputInstruction}
 - Infer sensible title, region, flavorProfile, whyToTry, baseServings (default 4 if unspecified), prepTime, cookTime, and nutritionProfile if clear from the speech.
+${REGION_PROMPT_GUIDANCE}
 - Put any extra tips, variations, or serving notes into "notes".
 - Wrap ingredient quantities mentioned inside preparation steps in {{qty|unit}} tokens so live portion scaling works immediately.`;
 
@@ -856,7 +858,7 @@ ${inputInstruction}
   return {
     transcript,
     title: typeof raw.title === 'string' ? raw.title.trim() : '',
-    region: typeof raw.region === 'string' ? raw.region.trim() : '',
+    region: normalizeRegionTag(typeof raw.region === 'string' ? raw.region : ''),
     flavor_profile: typeof raw.flavorProfile === 'string' ? raw.flavorProfile.trim() : '',
     why_to_try: typeof raw.whyToTry === 'string' ? raw.whyToTry.trim() : '',
     base_servings: sanitized.baseServings,

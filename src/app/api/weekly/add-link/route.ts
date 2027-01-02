@@ -4,6 +4,7 @@ import { requireMutationAuth } from '@/lib/auth/guard';
 import { extractStructuredRecipe } from '@/lib/extractor/gemini-extractor';
 import { detectSourceType } from '@/lib/sync/doc-parser';
 import { ensureUniqueSlug } from '@/lib/recipes/slug';
+import { normalizeRegionTag } from '@/lib/recipes/regions';
 import { getOrCreateWeeklyPlan } from '@/lib/weekly/recommendations';
 import { getPlanningWeekStart } from '@/lib/weekly/week-utils';
 
@@ -83,7 +84,7 @@ export async function POST(request: Request) {
         source_type: sourceType,
         status: 'planned', // Private to editors until rated!
         flavor_profile: flavor_profile?.trim() || '',
-        region: region?.trim() || '',
+        region: normalizeRegionTag(region),
         why_to_try: '',
         base_servings: extracted.baseServings,
         prep_time: extracted.prepTime,

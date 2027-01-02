@@ -10,6 +10,7 @@ import type {
 import { getGeminiModel } from '@/lib/supabase/config';
 import { extractStructuredRecipe } from '@/lib/extractor/gemini-extractor';
 import { ensureUniqueSlug } from '@/lib/recipes/slug';
+import { normalizeRegionTag, REGION_PROMPT_GUIDANCE } from '@/lib/recipes/regions';
 import {
   formatVerifiedSourceLabel,
   scoreVerifiedRecipe,
@@ -54,7 +55,10 @@ const CANDIDATE_SELECTION_SCHEMA = {
         type: Type.STRING,
         description: 'One of: familiar, adjacent, discovery',
       },
-      region: { type: Type.STRING },
+      region: {
+        type: Type.STRING,
+        description: REGION_PROMPT_GUIDANCE,
+      },
       flavor_profile: { type: Type.STRING },
       why_to_try: { type: Type.STRING },
       appeal_reason: {
@@ -267,7 +271,8 @@ LEARNED TASTE PROFILE: ${params.learnedSummary}
 VERIFIED CANDIDATES (choose candidateIndex ONLY from 0..${verifiedPool.length - 1}):
 ${candidateLines}
 
-For each chosen candidateIndex, write warm, specific personalized metadata: slot_type (familiar/adjacent/discovery), region, flavor_profile, why_to_try, appeal_reason, whats_new, primary_protein, and 3-4 concise nutrition_highlights.`,
+For each chosen candidateIndex, write warm, specific personalized metadata: slot_type (familiar/adjacent/discovery), region, flavor_profile, why_to_try, appeal_reason, whats_new, primary_protein, and 3-4 concise nutrition_highlights.
+${REGION_PROMPT_GUIDANCE}`,
         config: {
           responseMimeType: 'application/json',
           responseSchema: CANDIDATE_SELECTION_SCHEMA,
@@ -290,7 +295,7 @@ For each chosen candidateIndex, write warm, specific personalized metadata: slot
             selections.push({
               verified: verifiedPool[idx],
               slot_type: sanitizeSlotType(String(obj.slot_type || '')),
-              region: String(obj.region || 'South Indian').trim(),
+              region: normalizeRegionTag(String(obj.region || 'India > South Indian')),
               flavor_profile: String(obj.flavor_profile || '').trim(),
               why_to_try: String(obj.why_to_try || '').trim(),
               appeal_reason: String(obj.appeal_reason || '').trim(),
@@ -318,7 +323,7 @@ For each chosen candidateIndex, write warm, specific personalized metadata: slot
   return verifiedPool.slice(0, targetCount).map((verified, i) => ({
     verified,
     slot_type: slotOrder[i] ?? 'adjacent',
-    region: 'South Indian',
+    region: 'India > South Indian',
     flavor_profile: '',
     why_to_try: `Highly rated recipe from ${verified.domain}.`,
     appeal_reason: `Verified community recipe from ${verified.domain}${

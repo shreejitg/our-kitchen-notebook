@@ -10,6 +10,12 @@ import {
   type StoredVoiceEditDraft,
   type VoiceNewRecipeDraft,
 } from '@/lib/recipes/voice';
+import {
+  buildRegionPath,
+  INDIA_SUBREGIONS,
+  OTHER_COUNTRIES,
+  parseRegionHierarchy,
+} from '@/lib/recipes/regions';
 import { VoiceRecorderButton } from './VoiceRecorderButton';
 
 interface IngredientDraft {
@@ -31,6 +37,14 @@ export function RecipeEditorForm({ mode, initialRecipe }: RecipeEditorFormProps)
   const router = useRouter();
   const [title, setTitle] = useState(initialRecipe?.title || '');
   const [region, setRegion] = useState(initialRecipe?.region || '');
+  const [customCountryMode, setCustomCountryMode] = useState(() => {
+    const parsed = parseRegionHierarchy(initialRecipe?.region);
+    return Boolean(
+      parsed.country &&
+        parsed.country !== 'India' &&
+        !OTHER_COUNTRIES.includes(parsed.country)
+    );
+  });
   const [flavorProfile, setFlavorProfile] = useState(initialRecipe?.flavor_profile || '');
   const [whyToTry, setWhyToTry] = useState(initialRecipe?.why_to_try || '');
   const [sourceUrl, setSourceUrl] = useState(initialRecipe?.source_url || '');
@@ -145,7 +159,17 @@ export function RecipeEditorForm({ mode, initialRecipe }: RecipeEditorFormProps)
 
   function applyVoiceNewDraft(draft: VoiceNewRecipeDraft, source: 'voice' | 'text') {
     if (draft.title) setTitle(draft.title);
-    if (draft.region) setRegion(draft.region);
+    if (draft.region) {
+      setRegion(draft.region);
+      const parsed = parseRegionHierarchy(draft.region);
+      setCustomCountryMode(
+        Boolean(
+          parsed.country &&
+            parsed.country !== 'India' &&
+            !OTHER_COUNTRIES.includes(parsed.country)
+        )
+      );
+    }
     if (draft.flavor_profile) setFlavorProfile(draft.flavor_profile);
     if (draft.why_to_try) setWhyToTry(draft.why_to_try);
     if (draft.base_servings) setBaseServings(String(draft.base_servings));
@@ -536,17 +560,123 @@ export function RecipeEditorForm({ mode, initialRecipe }: RecipeEditorFormProps)
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-[var(--muted)] mb-1">
-              Region
-            </label>
-            <input
-              type="text"
-              value={region}
-              onChange={(e) => setRegion(e.target.value)}
-              placeholder="e.g. South Indian (Kerala)"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-sm text-[var(--text)]"
-            />
+          <div className="sm:col-span-2 space-y-3">
+            {(() => {
+              const parsedRegion = parseRegionHierarchy(region);
+              const selectedCountry = customCountryMode
+                ? '__other__'
+                : parsedRegion.country || '';
+              const selectedSub =
+                parsedRegion.country === 'India' ? parsedRegion.subregion || '' : '';
+              const selectedState =
+                parsedRegion.country === 'India' ? parsedRegion.state || '' : '';
+              const availableStates = selectedSub
+                ? INDIA_SUBREGIONS[selectedSub] || []
+                : [];
+
+              return (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-[var(--muted)] mb-1">
+                        Country / Cuisine
+                      </label>
+                      <select
+                        value={selectedCountry}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__other__') {
+                            setCustomCountryMode(true);
+                            if (
+                              parsedRegion.country === 'India' ||
+                              OTHER_COUNTRIES.includes(parsedRegion.country)
+                            ) {
+                              setRegion('');
+                            }
+                          } else {
+                            setCustomCountryMode(false);
+                            setRegion(val);
+                          }
+                        }}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-sm text-[var(--text)]"
+                      >
+                        <option value="">None specified</option>
+                        <option value="India">India (granular regions)</option>
+                        {OTHER_COUNTRIES.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                        <option value="__other__">Other country...</option>
+                      </select>
+                    </div>
+
+                    {customCountryMode && (
+                      <div>
+                        <label className="block text-xs font-medium text-[var(--muted)] mb-1">
+                          Custom Country
+                        </label>
+                        <input
+                          type="text"
+                          value={region}
+                          onChange={(e) => setRegion(e.target.value)}
+                          placeholder="e.g. Sri Lanka, Nepal, Morocco"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-sm text-[var(--text)]"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {parsedRegion.country === 'India' && !customCountryMode && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-3 border-l-2 border-[var(--accent)]/40">
+                      <div>
+                        <label className="block text-xs font-medium text-[var(--muted)] mb-1">
+                          Indian Sub-Region
+                        </label>
+                        <select
+                          value={selectedSub}
+                          onChange={(e) =>
+                            setRegion(buildRegionPath('India', e.target.value))
+                          }
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-sm text-[var(--text)]"
+                        >
+                          <option value="">All / General India</option>
+                          {Object.keys(INDIA_SUBREGIONS).map((sub) => (
+                            <option key={sub} value={sub}>
+                              {sub}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {selectedSub && availableStates.length > 0 && (
+                        <div>
+                          <label className="block text-xs font-medium text-[var(--muted)] mb-1">
+                            State / Regional Style
+                          </label>
+                          <select
+                            value={selectedState}
+                            onChange={(e) =>
+                              setRegion(
+                                buildRegionPath('India', selectedSub, e.target.value)
+                              )
+                            }
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-sm text-[var(--text)]"
+                          >
+                            <option value="">General {selectedSub}</option>
+                            {availableStates.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
           <div>

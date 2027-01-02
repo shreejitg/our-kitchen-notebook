@@ -1,4 +1,10 @@
 import type { Recipe } from '@/types/recipe';
+import {
+  getRegionSearchTokens,
+  matchesRegionFilter,
+  normalizeRegionTag,
+  parseRegionHierarchy,
+} from './regions';
 
 export function buildSearchHaystack(recipe: Recipe): string {
   const ingredientText = (recipe.ingredients || [])
@@ -13,6 +19,7 @@ export function buildSearchHaystack(recipe: Recipe): string {
     recipe.title,
     recipe.doc_title,
     recipe.region,
+    ...getRegionSearchTokens(recipe.region),
     recipe.flavor_profile,
     recipe.why_to_try,
     recipe.doc_notes,
@@ -31,10 +38,8 @@ export function matchesRecipeQuery(
   query?: string | null,
   region?: string | null
 ): boolean {
-  if (region && region !== 'All') {
-    if (recipe.region.trim().toLowerCase() !== region.trim().toLowerCase()) {
-      return false;
-    }
+  if (!matchesRegionFilter(recipe.region, region)) {
+    return false;
   }
 
   const normalizedQuery = (query || '').trim().toLowerCase();
@@ -58,12 +63,18 @@ export function filterRecipes(
 export function getDistinctRegions(recipes: Recipe[]): string[] {
   const seen = new Map<string, string>();
   for (const recipe of recipes) {
-    const trimmed = recipe.region.trim();
-    if (!trimmed) continue;
-    const key = trimmed.toLowerCase();
+    const normalized = normalizeRegionTag(recipe.region);
+    if (!normalized) continue;
+    const key = normalized.toLowerCase();
     if (!seen.has(key)) {
-      seen.set(key, trimmed);
+      seen.set(key, normalized);
     }
   }
-  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  return Array.from(seen.values()).sort((a, b) => {
+    const pa = parseRegionHierarchy(a);
+    const pb = parseRegionHierarchy(b);
+    if (pa.country === 'India' && pb.country !== 'India') return -1;
+    if (pb.country === 'India' && pa.country !== 'India') return 1;
+    return a.localeCompare(b);
+  });
 }

@@ -30,6 +30,7 @@ import {
   type StoredVoiceEditDraft,
   type VoiceEditProposal,
 } from '@/lib/recipes/voice';
+import { formatRegionDisplay } from '@/lib/recipes/regions';
 import { VoiceRecorderButton } from './VoiceRecorderButton';
 
 interface RecipeDetailViewProps {
@@ -438,7 +439,7 @@ export function RecipeDetailView({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[var(--muted)]">
           {recipe.region && (
             <span className="px-2.5 py-0.5 rounded-full bg-[var(--tag-bg)] text-[var(--tag-text)] font-medium uppercase tracking-wider">
-              {recipe.region}
+              {formatRegionDisplay(recipe.region)}
             </span>
           )}
           {recipe.flavor_profile && <span>{recipe.flavor_profile}</span>}

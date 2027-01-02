@@ -29,6 +29,7 @@ import type {
   WeeklyPlanItem,
 } from '@/types/recipe';
 import { formatReadableWeek } from '@/lib/weekly/week-utils';
+import { formatRegionDisplay } from '@/lib/recipes/regions';
 
 interface UnratedRecipeSummary {
   id: string;
@@ -573,7 +574,11 @@ export function WeeklyPlanClient({
                         <span className={`px-2.5 py-0.5 rounded-full font-medium ${slot.tone}`}>
                           {slot.label}
                         </span>
-                        {r.region && <span className="text-[var(--muted)]">{r.region}</span>}
+                        {r.region && (
+                          <span className="text-[var(--muted)]">
+                            {formatRegionDisplay(r.region)}
+                          </span>
+                        )}
                         {timeLabel && (
                           <span className="inline-flex items-center gap-1 text-[var(--muted)]">
                             <Clock className="w-3 h-3" />
@@ -785,7 +790,7 @@ export function WeeklyPlanClient({
                       <span className="text-[var(--muted)] truncate">
                         {r.prep_time || r.cook_time
                           ? [r.prep_time, r.cook_time].filter(Boolean).join(' + ')
-                          : r.region}
+                          : formatRegionDisplay(r.region)}
                       </span>
                     </div>
 
@@ -793,7 +798,7 @@ export function WeeklyPlanClient({
                       {r.title}
                     </h3>
 
-                    <p className="text-xs text-[var(--muted)]">{r.region}</p>
+                    <p className="text-xs text-[var(--muted)]">{formatRegionDisplay(r.region)}</p>
 
                     {(r.nutrition_profile?.highlights || []).length > 0 && (
                       <div className="flex flex-wrap gap-1">
@@ -1066,7 +1071,7 @@ export function WeeklyPlanClient({
                         {r.title}
                       </div>
                       <div className="text-xs text-[var(--muted)] truncate">
-                        {r.region}
+                        {formatRegionDisplay(r.region)}
                         {r.flavor_profile ? ` · ${r.flavor_profile}` : ''}
                       </div>
                     </div>
@@ -1128,7 +1133,7 @@ export function WeeklyPlanClient({
                         {idea.title}
                       </h4>
                       <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
-                        <span>{idea.region}</span>
+                        <span>{formatRegionDisplay(idea.region)}</span>
                         {idea.rating_value !== null && idea.rating_value !== undefined && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--accent-soft)]/70 text-[var(--accent-text)] font-medium">
                             <Star className="w-3 h-3 fill-current" />
