@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireMutationAuth } from '@/lib/auth/guard';
+import { getDueUnratedPlannedRecipes } from '@/lib/weekly/notifications';
 import { getOrCreateWeeklyPlan } from '@/lib/weekly/recommendations';
 import { getPlanningWeekStart } from '@/lib/weekly/week-utils';
 import { getTasteProfile } from '@/lib/weekly/taste-engine';
@@ -14,7 +15,7 @@ export async function GET(request: Request) {
     const weekStart = getPlanningWeekStart();
     const plan = await getOrCreateWeeklyPlan(auth.supabase, weekStart);
 
-    const [{ data: items }, { data: groceryList }, { data: unratedPlanned }, tasteProfile] =
+    const [{ data: items }, { data: groceryList }, unratedPlanned, tasteProfile] =
       await Promise.all([
         auth.supabase
           .from('weekly_plan_items')
@@ -26,11 +27,10 @@ export async function GET(request: Request) {
           .select('*')
           .eq('plan_id', plan.id)
           .maybeSingle(),
-        auth.supabase
-          .from('recipes')
-          .select('id, slug, title, region, flavor_profile, prep_time, cook_time, nutrition_profile, status')
-          .eq('status', 'planned')
-          .order('updated_at', { ascending: false }),
+        getDueUnratedPlannedRecipes(
+          auth.supabase,
+          auth.actor.includes('@') ? auth.actor : null
+        ),
         getTasteProfile(auth.supabase),
       ]);
 
@@ -38,7 +38,7 @@ export async function GET(request: Request) {
       plan,
       items: items ?? [],
       groceryList: groceryList ?? null,
-      unratedPlanned: unratedPlanned ?? [],
+      unratedPlanned,
       tasteProfile,
     });
   } catch (err) {

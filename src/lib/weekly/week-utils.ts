@@ -48,6 +48,22 @@ export function addDaysIso(isoDate: string, days: number): string {
   return formatUtcDate(d);
 }
 
+/**
+ * Returns the latest `week_start` (Sunday) whose meals are ready to be rated.
+ * Because meals are planned for the week beginning Sunday (`week_start`),
+ * they become due for rating on the following Friday (`today >= week_start + 5 days`).
+ */
+export function getRatingPromptCutoffWeekStart(referenceDate = new Date()): string {
+  return addDaysIso(getTodayDateEt(referenceDate), -5);
+}
+
+export function isWeekReadyForRating(
+  weekStartIso: string,
+  referenceDate = new Date()
+): boolean {
+  return weekStartIso <= getRatingPromptCutoffWeekStart(referenceDate);
+}
+
 export function formatUtcDate(date: Date): string {
   const y = date.getUTCFullYear();
   const m = String(date.getUTCMonth() + 1).padStart(2, '0');

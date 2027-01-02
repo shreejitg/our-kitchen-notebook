@@ -1,6 +1,106 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { EditorNotification } from '@/types/recipe';
-import { getDayOfWeekEt, getPlanningWeekStart } from './week-utils';
+import {
+  getDayOfWeekEt,
+  getPlanningWeekStart,
+  getRatingPromptCutoffWeekStart,
+} from './week-utils';
+
+export interface DueUnratedRecipe {
+  id: string;
+  slug: string;
+  title: string;
+  region: string;
+  flavor_profile: string;
+  prep_time: string;
+  cook_time: string;
+  nutrition_profile?: { primary_protein?: string; highlights?: string[] };
+  status?: string;
+}
+
+/**
+ * Returns `status = 'planned'` recipes that belong to weekly plans whose
+ * cooking week has reached next Friday (`week_start <= today - 5 days`)
+ * and have not yet been rated by `userEmail`.
+ */
+export async function getDueUnratedPlannedRecipes(
+  supabase: SupabaseClient,
+  userEmail?: string | null
+): Promise<DueUnratedRecipe[]> {
+  const cutoffWeekStart = getRatingPromptCutoffWeekStart();
+
+  const { data: duePlans, error: plansErr } = await supabase
+    .from('weekly_plans')
+    .select('id, week_start')
+    .lte('week_start', cutoffWeekStart)
+    .order('week_start', { ascending: false });
+
+  if (plansErr || !duePlans || duePlans.length === 0) {
+    return [];
+  }
+
+  const planWeekById = new Map<string, string>();
+  const duePlanIds: string[] = [];
+  for (const plan of duePlans) {
+    planWeekById.set(plan.id as string, plan.week_start as string);
+    duePlanIds.push(plan.id as string);
+  }
+
+  const { data: planItems, error: itemsErr } = await supabase
+    .from('weekly_plan_items')
+    .select(
+      'plan_id, recipe:recipes(id, slug, title, region, flavor_profile, prep_time, cook_time, nutrition_profile, status)'
+    )
+    .in('plan_id', duePlanIds)
+    .in('selection_status', ['selected', 'cooked']);
+
+  if (itemsErr || !planItems || planItems.length === 0) {
+    return [];
+  }
+
+  const sortedRows = (
+    planItems as unknown as Array<{
+      plan_id: string;
+      recipe: DueUnratedRecipe | null;
+    }>
+  ).sort((a, b) => {
+    const wa = planWeekById.get(a.plan_id) || '';
+    const wb = planWeekById.get(b.plan_id) || '';
+    return wb.localeCompare(wa);
+  });
+
+  const seenIds = new Set<string>();
+  const candidates: DueUnratedRecipe[] = [];
+  for (const row of sortedRows) {
+    const recipe = row.recipe;
+    if (!recipe || recipe.status !== 'planned' || seenIds.has(recipe.id)) {
+      continue;
+    }
+    seenIds.add(recipe.id);
+    candidates.push(recipe);
+  }
+
+  if (candidates.length === 0) {
+    return [];
+  }
+
+  const normalizedEmail = userEmail?.trim().toLowerCase();
+  if (!normalizedEmail) {
+    return candidates;
+  }
+
+  const { data: myRatings } = await supabase
+    .from('recipe_ratings')
+    .select('recipe_id')
+    .eq('rated_by_email', normalizedEmail)
+    .in(
+      'recipe_id',
+      candidates.map((r) => r.id)
+    );
+
+  const ratedSet = new Set((myRatings ?? []).map((r) => r.recipe_id as string));
+  return candidates.filter((r) => !ratedSet.has(r.id));
+}
 
 export async function getEditorNotifications(
   supabase: SupabaseClient,
@@ -62,32 +162,18 @@ export async function getEditorNotifications(
       }
     }
 
-    // 2. Check unrated planned meals from ANY week
-    const { data: plannedRecipes } = await supabase
-      .from('recipes')
-      .select('id')
-      .eq('status', 'planned');
+    // 2. Check unrated planned meals from past weeks ready for rating (Friday after week_start)
+    const dueUnrated = await getDueUnratedPlannedRecipes(supabase, userEmail);
+    const unratedCount = dueUnrated.length;
 
-    if (plannedRecipes && plannedRecipes.length > 0) {
-      const ids = plannedRecipes.map((r) => r.id);
-      const { data: myRatings } = await supabase
-        .from('recipe_ratings')
-        .select('recipe_id')
-        .eq('rated_by_email', userEmail.toLowerCase())
-        .in('recipe_id', ids);
-
-      const ratedSet = new Set((myRatings ?? []).map((r) => r.recipe_id));
-      const unratedCount = ids.filter((id) => !ratedSet.has(id)).length;
-
-      if (unratedCount > 0) {
-        notifications.push({
-          id: 'unrated-meals',
-          kind: 'unrated_meals',
-          title: `${unratedCount} planned meal${unratedCount === 1 ? '' : 's'} ready to rate`,
-          description: 'Rate meals you cooked to publish favorites to the Cookbook and tune Friday picks.',
-          href: '/plan',
-        });
-      }
+    if (unratedCount > 0) {
+      notifications.push({
+        id: 'unrated-meals',
+        kind: 'unrated_meals',
+        title: `${unratedCount} planned meal${unratedCount === 1 ? '' : 's'} ready to rate`,
+        description: 'Rate meals you cooked to publish favorites to the Cookbook and tune Friday picks.',
+        href: '/plan',
+      });
     }
   } catch {
     // Gracefully return empty if migration 002 hasn't been applied yet

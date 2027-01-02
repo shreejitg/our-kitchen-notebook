@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation';
 import { WeeklyPlanClient } from '@/components/WeeklyPlanClient';
 import { getEditorSession } from '@/lib/auth/guard';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { getDueUnratedPlannedRecipes } from '@/lib/weekly/notifications';
 import { getOrCreateWeeklyPlan } from '@/lib/weekly/recommendations';
 import { getTasteProfile } from '@/lib/weekly/taste-engine';
 import { getPlanningWeekStart } from '@/lib/weekly/week-utils';
@@ -18,18 +19,14 @@ export default async function PlanPage() {
   const supabase = await createSupabaseServerClient();
   const plan = await getOrCreateWeeklyPlan(supabase, getPlanningWeekStart());
 
-  const [{ data: items }, { data: unratedPlanned }, { data: triedRecipes }, tasteProfile] =
+  const [{ data: items }, dueUnrated, { data: triedRecipes }, tasteProfile] =
     await Promise.all([
       supabase
         .from('weekly_plan_items')
         .select('*, recipe:recipes(*)')
         .eq('plan_id', plan.id)
         .order('created_at', { ascending: true }),
-      supabase
-        .from('recipes')
-        .select('id, slug, title, region, flavor_profile, prep_time, cook_time, nutrition_profile')
-        .eq('status', 'planned')
-        .order('updated_at', { ascending: false }),
+      getDueUnratedPlannedRecipes(supabase, session.email),
       supabase
         .from('recipes')
         .select('id, slug, title, region, flavor_profile')
@@ -38,25 +35,11 @@ export default async function PlanPage() {
       getTasteProfile(supabase),
     ]);
 
-  // Filter unratedPlanned to recipes NOT yet rated by the current user
-  const plannedIds = (unratedPlanned ?? []).map((r) => r.id);
-  let ratedByMe = new Set<string>();
-  if (plannedIds.length > 0 && session.email) {
-    const { data: myRatings } = await supabase
-      .from('recipe_ratings')
-      .select('recipe_id')
-      .eq('rated_by_email', session.email)
-      .in('recipe_id', plannedIds);
-    ratedByMe = new Set((myRatings ?? []).map((r) => r.recipe_id));
-  }
-
-  const filteredUnrated = (unratedPlanned ?? []).filter((r) => !ratedByMe.has(r.id));
-
   return (
     <WeeklyPlanClient
       initialPlan={plan}
       initialItems={(items ?? []) as WeeklyPlanItem[]}
-      initialUnrated={filteredUnrated}
+      initialUnrated={dueUnrated}
       cookbookRecipes={triedRecipes ?? []}
       tasteProfile={tasteProfile}
     />
