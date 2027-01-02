@@ -1,81 +1,45 @@
 # Our Kitchen Notebook
 
-A clean, responsive recipe website for viewing, scaling, cooking, and editing tried recipes synced one-way from your Google Doc (`Automation` tab).
+A clean, responsive family cookbook and weekly meal-planning workflow powered by **Next.js 15**, **Tailwind CSS v4**, **Supabase (Postgres + Auth + RLS)**, **Gemini (`@google/genai`)**, **GitHub Actions Cron**, and **Gmail SMTP (`nodemailer`)**.
 
 ## Features
-- **Editorial Cookbook Design:** `Newsreader` serif display typography + `Inter` sans-serif body, generous side margins, and a **Light / Dark mode toggle**.
-- **Public Read-Only, Allowlisted Editing:** Anyone with the link can browse, search, scale portions, and check off ingredients & steps. Editing, deleting, and manual syncing require **Supabase Auth** (`Continue with Google` or `Sign in with Email` via Magic Link / Password) restricted to your email allowlist and enforced in Postgres **Row-Level Security (RLS)**.
-- **Live Portion Switcher & Interactive Checklists:** Step servings up/down or use `0.5× / 1× / 1.5× / 2×` presets with smart Unicode fractions (`¼`, `⅓`, `½`, `¾`). Tap any ingredient or preparation step to check it off (persisted locally in `localStorage`).
-- **One-Way Sunday Google Doc Sync:** `POST /api/recipes/sync` parses the `Recipes` table (dynamically mapping columns around the blank spacer column), keeps only rows where `Tried?` is checked (`[x]`), extracts base ingredients & instructions from recipe websites (JSON-LD + Gemini) and YouTube videos (Gemini `@google/genai`), highlights your personal `Notes`, and syncs `## General tips`.
-- **MCP-Ready Service Layer:** All mutating routes (`PATCH /api/recipes/[id]`, `DELETE /api/recipes/[id]`) operate on immutable UUIDs (`id`) rather than mutable slugs, enforcing a safe 2-step search-then-mutate workflow. Domain logic lives cleanly in `src/lib/recipes/service.ts`.
+- **Public Cookbook (`/`)** — Tried & rated recipes with live portion scaling in **both Ingredients AND inline Preparation steps** (`{{qty|unit}}` tokens), interactive tap-to-check checklists (`localStorage`), keyword/ingredient search, Light/Dark mode toggle, and collapsible kitchen tips.
+- **Weekly Meal Planner (`/plan`, editors only)** — Rich Friday recommendations (Familiar Match, Adjacent Twist, Nutrition Discovery) tailored to Mounica's temporal taste profile & pregnancy nutrition priorities (high protein, high iron + Vitamin C, fiber, veggies, low sodium/cholesterol), 3-tab add-another flow (Paste Link / Cookbook / Search Ideas), and inline ratings that graduate favorites (`3★+`) into the public Cookbook.
+- **Temporal Taste Learning (`/preferences`, editors only)** — Vegetarian + eggs (no meat/fish), paneer preferred. 2+ skips or low ratings sharing an ingredient within 6 weeks trigger a **temporary 6-week cooldown** rather than a permanent ban so shifting cravings can re-open ingredients later.
+- **Pantry Staples (`/pantry`, editors only)** — Mobile-first stock tracker pre-seeded with 33 bulk staples + synonym aliases so Sunday groceries skip items you already have.
+- **Sunday Groceries (`/groceries`, editors only)** — Consolidates scaled ingredients across chosen meals, filters in-stock Pantry staples (with 1-tap override), emails a clean plain-text list (`[Our Kitchen Notebook] Sunday Instacart Cart - YYYY-MM-DD`) to your Gmail for your existing **Sunday 9:00 AM Gemini Instacart Automation**, and updates `last_ordered_at` when marked ordered.
+- **Zero Google Doc Required** — Inline **"+ Add note / update recipe"** on every recipe page merges new modifications directly into canonical ingredients & steps via Gemini.
 
 ---
 
-## Quick Start (Local Development)
+## Phase 2 Setup Checklist (One-Time)
 
-```bash
-npm install
-npm run dev
-```
+1. **Run Supabase Migration `002`:**
+   - Open Supabase → **SQL Editor**, paste [`supabase/migrations/002_weekly_planner_pantry_ratings.sql`](supabase/migrations/002_weekly_planner_pantry_ratings.sql), and click **Run**.
+   - Confirm `mmaddela1005@gmail.com` is added under **Authentication → Users** (or invite her), and added to your Google Cloud OAuth Consent Screen Test Users if in Testing mode.
 
-Without `.env.local` configured, the app runs in **Preview Mode** using sample recipes from your doc so you can explore the full UI immediately.
+2. **Create a Google App Password for Email Delivery:**
+   - Visit [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) (requires 2-Step Verification).
+   - Create an App Password named `Our Kitchen Notebook` (16 characters).
 
----
+3. **Add New Vercel Environment Variables & Redeploy:**
+   - `GMAIL_USER` = `sherryssj5@gmail.com`
+   - `GMAIL_APP_PASSWORD` = *(the 16-char App Password)*
+   - `MOUNICA_EMAIL` = `mmaddela1005@gmail.com`
+   - `OWNER_EMAIL` = `sherryssj5@gmail.com`
+   - `NEXT_PUBLIC_APP_URL` = `https://our-kitchen-notebook.vercel.app`
 
-## Setup Checklist (Supabase + Vercel + Apps Script)
+4. **Add 2 GitHub Actions Secrets:**
+   - In GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**:
+     - `APP_URL` = `https://our-kitchen-notebook.vercel.app`
+     - `SYNC_API_KEY` = *(same secret as Vercel)*
+   - Test manually anytime from **Actions → Weekly Recipe & Grocery Automation → Run workflow**.
 
-### 1. Supabase Database & RLS
-1. Open your Supabase project → **SQL Editor**.
-2. Run [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql).
-3. Add your & your wife's emails to `public.allowed_editors`:
-   ```sql
-   insert into public.allowed_editors (email, label) values
-     ('you@gmail.com', 'Owner'),
-     ('wife@gmail.com', 'Partner')
-   on conflict (email) do nothing;
-   ```
-4. *(Optional)* Run [`supabase/seed.sql`](supabase/seed.sql) to preload 3 sample tried recipes + general tips.
-
-### 2. Supabase Auth (Google + Email Allowlist)
-1. Go to **Authentication → Sign In / Providers**:
-   - Enable **Google** (add your Google OAuth Client ID & Secret).
-   - Enable **Email** (supports both Magic Link and Email + Password).
-2. Go to **Authentication → URL Configuration**:
-   - Add your local URL (`http://localhost:3000/auth/callback`) and Vercel production URL (`https://<your-app>.vercel.app/auth/callback`) to **Redirect URLs**.
-3. Go to **Authentication → Users** and invite/create only your & your wife's email addresses (so `shouldCreateUser: false` Magic Link and Password logins work immediately).
-4. Disable **Allow new users to sign up** under **Authentication → Sign In / Providers → Email** if you want to strictly lock account creation to invited users.
-
-### 3. Environment Variables (`.env.local` & Vercel)
-Copy `.env.example` to `.env.local` (and add the same variables in Vercel Project Settings):
-
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
-
-Use that output for `SYNC_API_KEY`.
-
-### 4. Sunday Google Apps Script Trigger
-1. Open [script.google.com](https://script.google.com) → **New project**.
-2. Paste [`scripts/google-apps-script/sync.gs`](scripts/google-apps-script/sync.gs).
-3. Go to **Project Settings → Script Properties** and add:
-   - `APP_URL`: `https://<your-app>.vercel.app` (no trailing slash)
-   - `SYNC_API_KEY`: same secret as Vercel
-   - `GOOGLE_DOC_ID`: `1GjtnjY8yo2eSSBrSvIeMbs_Fg1-SmbI4Yzwr7MGKoEk`
-4. Run `testSyncNow()` once to authorize and verify the sync.
-5. Run `setupSundayTrigger()` once to automate weekly Sunday evening syncs.
-
-> **Why Apps Script Markdown Export?** Google's Docs REST API (`documents.get`) does not expose the checked/unchecked state of empty native checkboxes in table cells. Exporting as Markdown (`export?format=md`) preserves `[x]` vs. `[ ]` reliably.
+5. **Update Your Existing Sunday 9:00 AM Gemini Instacart Automation Prompt:**
+   > *"Search my Gmail for today's email with subject starting with `[Our Kitchen Notebook] Sunday Instacart Cart`. Add every listed item and quantity to my Instacart cart from Narmada Indian Store for me to review."*
 
 ---
 
-## API Reference (2-Step UUID Pattern)
-
-| Method & Path | Auth | Purpose |
-| :--- | :--- | :--- |
-| `GET /api/recipes?q=&region=` | Public | Search/list recipes (returns immutable `id` + `slug`) |
-| `GET /api/recipes/[id]` | Public | Fetch single recipe by UUID |
-| `POST /api/recipes` | Session / `SYNC_API_KEY` | Create recipe |
-| `PATCH /api/recipes/[id]` | Session / `SYNC_API_KEY` | Update recipe by immutable UUID |
-| `DELETE /api/recipes/[id]` | Session / `SYNC_API_KEY` | Delete recipe by immutable UUID |
-| `POST /api/recipes/sync` | Session / `SYNC_API_KEY` | One-way sync from Markdown export or JSON array |
-| `GET /api/tips` | Public | Fetch synced general kitchen tips |
+## Automated Schedule (DST-Safe UTC)
+- **Friday `45 20 * * 5`** (`3:45 PM EST / 4:45 PM EDT`) → Generates 3 picks & emails Mounica before 5 PM ET.
+- **Sunday `30 12 * * 0`** (`7:30 AM EST / 8:30 AM EDT`) → Consolidates groceries minus Pantry & emails your cart list before your 9 AM ET Gemini Instacart run.

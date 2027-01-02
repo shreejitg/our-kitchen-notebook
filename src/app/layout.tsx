@@ -3,6 +3,9 @@ import { Inter, Newsreader } from 'next/font/google';
 import './globals.css';
 import { SiteHeader } from '@/components/SiteHeader';
 import { getEditorSession } from '@/lib/auth/guard';
+import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { getEditorNotifications } from '@/lib/weekly/notifications';
+import type { EditorNotification } from '@/types/recipe';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -42,6 +45,15 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   const session = await getEditorSession();
+  let notifications: EditorNotification[] = [];
+  if (session.isEditor && session.configured && session.email) {
+    try {
+      const supabase = await createSupabaseServerClient();
+      notifications = await getEditorNotifications(supabase, session.email);
+    } catch {
+      notifications = [];
+    }
+  }
 
   return (
     <html
@@ -53,7 +65,7 @@ export default async function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="min-h-screen antialiased flex flex-col">
-        <SiteHeader session={session} />
+        <SiteHeader session={session} notifications={notifications} />
         <main className="flex-1 w-full max-w-5xl mx-auto px-5 sm:px-8 lg:px-10 py-8 sm:py-12">
           {children}
         </main>

@@ -2,9 +2,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   Ingredient,
   KitchenTip,
+  NutritionProfile,
   Recipe,
   RecipeCreateInput,
   RecipePatchInput,
+  RecipeStatus,
   RecipeStep,
   SourceType,
 } from '@/types/recipe';
@@ -22,22 +24,48 @@ export interface ListRecipesResult {
 export async function listRecipes(options?: {
   q?: string | null;
   region?: string | null;
+  statuses?: RecipeStatus[];
   supabase?: SupabaseClient;
 }): Promise<ListRecipesResult> {
+  const targetStatuses: RecipeStatus[] = options?.statuses ?? ['tried'];
+
   if (!isSupabaseConfigured()) {
+    const byStatus = DEMO_RECIPES.filter((r) =>
+      targetStatuses.includes(r.status ?? 'tried')
+    );
     return {
-      recipes: filterRecipes(DEMO_RECIPES, options?.q, options?.region),
+      recipes: filterRecipes(byStatus, options?.q, options?.region),
       mode: 'demo',
     };
   }
 
   const supabase = options?.supabase ?? (await createSupabaseServerClient());
-  const { data, error } = await supabase
+  let query = supabase
     .from('recipes')
     .select('*')
     .order('updated_at', { ascending: false });
 
+  if (targetStatuses.length > 0) {
+    query = query.in('status', targetStatuses);
+  }
+
+  const { data, error } = await query;
+
   if (error) {
+    // Graceful fallback if migration 002 hasn't been run yet
+    if (error.message.includes('status') && error.message.includes('column')) {
+      const retry = await supabase
+        .from('recipes')
+        .select('*')
+        .order('updated_at', { ascending: false });
+      if (retry.error) {
+        throw new Error(`Failed to load recipes: ${retry.error.message}`);
+      }
+      return {
+        recipes: filterRecipes((retry.data ?? []) as Recipe[], options?.q, options?.region),
+        mode: 'supabase',
+      };
+    }
     throw new Error(`Failed to load recipes: ${error.message}`);
   }
 
@@ -246,6 +274,7 @@ export interface UpsertSyncedRecipeInput {
   cookTime: string;
   ingredients: Ingredient[];
   steps: RecipeStep[];
+  nutritionProfile?: NutritionProfile;
 }
 
 export async function upsertSyncedRecipe(

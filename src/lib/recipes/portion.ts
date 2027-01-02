@@ -112,3 +112,77 @@ export function parseNumericQuantity(raw: string): number | null {
 
   return null;
 }
+
+export type StepSegment =
+  | { type: 'text'; value: string }
+  | { type: 'quantity'; value: string };
+
+const STEP_TOKEN_REGEX = /\{\{\s*([^}|]+?)\s*(?:\|\s*([^}]*?)\s*)?\}\}/g;
+
+/**
+ * Parses inline `{{qty|unit}}` tokens inside a preparation step and scales
+ * each quantity dynamically to match the user's selected servings.
+ */
+export function parseScaledStepSegments(
+  text: string,
+  baseServings: number,
+  targetServings: number
+): StepSegment[] {
+  const segments: StepSegment[] = [];
+  let lastIndex = 0;
+  STEP_TOKEN_REGEX.lastIndex = 0;
+
+  let match: RegExpExecArray | null;
+  while ((match = STEP_TOKEN_REGEX.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({
+        type: 'text',
+        value: text.slice(lastIndex, match.index),
+      });
+    }
+
+    const rawQty = (match[1] || '').trim();
+    const rawUnit = (match[2] || '').trim();
+    const numericQty = parseNumericQuantity(rawQty);
+
+    let formattedQty = rawQty;
+    if (numericQty !== null) {
+      const scaled = scaleQuantity(numericQty, baseServings, targetServings);
+      formattedQty = formatQuantity(scaled);
+    }
+
+    const display = [formattedQty, rawUnit].filter(Boolean).join(' ');
+    segments.push({
+      type: 'quantity',
+      value: display,
+    });
+
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < text.length) {
+    segments.push({
+      type: 'text',
+      value: text.slice(lastIndex),
+    });
+  }
+
+  if (segments.length === 0) {
+    return [{ type: 'text', value: text }];
+  }
+
+  return segments;
+}
+
+/**
+ * Converts `{{1|cup}}` tokens into plain text (`1 cup`) for emails/search/logs.
+ */
+export function stripStepTokens(
+  text: string,
+  baseServings = 4,
+  targetServings = 4
+): string {
+  return parseScaledStepSegments(text, baseServings, targetServings)
+    .map((s) => s.value)
+    .join('');
+}

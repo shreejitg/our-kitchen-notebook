@@ -3,6 +3,16 @@ import { z } from 'zod';
 export const SourceTypeSchema = z.enum(['website', 'video', 'manual']);
 export type SourceType = z.infer<typeof SourceTypeSchema>;
 
+export const RecipeStatusSchema = z.enum(['tried', 'planned', 'candidate', 'archived']);
+export type RecipeStatus = z.infer<typeof RecipeStatusSchema>;
+
+export const NutritionProfileSchema = z.object({
+  primary_protein: z.string().trim().optional().default(''),
+  highlights: z.array(z.string().trim()).optional().default([]),
+  dietary_tags: z.array(z.string().trim()).optional().default([]),
+});
+export type NutritionProfile = z.infer<typeof NutritionProfileSchema>;
+
 export const IngredientSchema = z.object({
   qty: z.number().finite().positive().nullable().default(null),
   unit: z.string().trim().default(''),
@@ -26,6 +36,8 @@ export interface Recipe {
   source_url: string | null;
   source_label: string | null;
   source_type: SourceType;
+  status?: RecipeStatus;
+  nutrition_profile?: NutritionProfile;
   flavor_profile: string;
   region: string;
   why_to_try: string;
@@ -161,4 +173,159 @@ export interface SyncSummary {
   geminiConfigured?: boolean;
   geminiModel?: string;
   results: SyncItemResult[];
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: Weekly Planner, Ratings, Temporal Taste Profile, Pantry & Groceries
+// ---------------------------------------------------------------------------
+
+export interface IngredientCooldown {
+  ingredient: string;
+  reason: string;
+  muted_until: string; // YYYY-MM-DD
+  rejections: number;
+}
+
+export interface TasteProfile {
+  id: string;
+  dietary_rules: string;
+  nutrition_priorities: string;
+  learned_summary: string;
+  ingredient_cooldowns: IngredientCooldown[];
+  updated_at: string;
+}
+
+export const SpiceLevelSchema = z.enum(['too_mild', 'just_right', 'too_spicy']);
+export type SpiceLevel = z.infer<typeof SpiceLevelSchema>;
+
+export interface RecipeRating {
+  id: string;
+  recipe_id: string;
+  rated_by_email: string;
+  rating: number;
+  spice_level: SpiceLevel;
+  would_make_again: boolean;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export const RatingUpsertSchema = z.object({
+  recipe_id: z.string().uuid(),
+  rating: z.coerce.number().int().min(1).max(5),
+  spice_level: SpiceLevelSchema.default('just_right'),
+  would_make_again: z.boolean().default(true),
+  notes: z.string().trim().max(2000).optional().default(''),
+  publish_to_cookbook: z.boolean().optional(),
+  plan_item_id: z.string().uuid().optional(),
+});
+
+export type SlotType = 'familiar' | 'adjacent' | 'discovery' | 'user_added' | 'cookbook';
+export type SelectionStatus = 'recommended' | 'selected' | 'rejected' | 'cooked';
+
+export interface WeeklyPlan {
+  id: string;
+  week_start: string; // YYYY-MM-DD (Sunday of target week)
+  status: 'draft' | 'open' | 'staged' | 'completed';
+  email_sent_at: string | null;
+  staged_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WeeklyPlanItem {
+  id: string;
+  plan_id: string;
+  recipe_id: string;
+  slot_type: SlotType;
+  selection_status: SelectionStatus;
+  target_servings: number;
+  appeal_reason: string;
+  whats_new: string;
+  rejection_reason: string | null;
+  decided_by_email: string | null;
+  decided_at: string | null;
+  created_at: string;
+  recipe?: Recipe;
+}
+
+export interface PantryItem {
+  id: string;
+  name: string;
+  aliases: string[];
+  category: string;
+  in_stock: boolean;
+  is_bulk_staple: boolean;
+  last_ordered_at: string | null;
+  updated_by_email: string | null;
+  updated_at: string;
+}
+
+export const PantryCreateSchema = z.object({
+  name: z.string().trim().min(1).max(160),
+  aliases: z.array(z.string().trim().min(1)).optional().default([]),
+  category: z.string().trim().min(1).max(80).optional().default('Pantry & Oils'),
+  in_stock: z.boolean().optional().default(true),
+  is_bulk_staple: z.boolean().optional().default(true),
+  last_ordered_at: z.string().trim().nullable().optional(),
+});
+
+export const PantryPatchSchema = z.object({
+  name: z.string().trim().min(1).max(160).optional(),
+  aliases: z.array(z.string().trim().min(1)).optional(),
+  category: z.string().trim().min(1).max(80).optional(),
+  in_stock: z.boolean().optional(),
+  is_bulk_staple: z.boolean().optional(),
+  last_ordered_at: z.string().trim().nullable().optional(),
+});
+
+export interface GroceryItem {
+  name: string;
+  qty_display: string;
+  category: string;
+  from_recipes: string[];
+  checked: boolean;
+  pantry_item_id?: string | null;
+}
+
+export interface SkippedPantryItem {
+  ingredient: string;
+  matched_pantry_name: string;
+  pantry_item_id: string;
+  from_recipes: string[];
+}
+
+export interface GroceryList {
+  id: string;
+  plan_id: string;
+  store_name: string;
+  items: GroceryItem[];
+  skipped_pantry_items: SkippedPantryItem[];
+  email_text: string;
+  ordered_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EditorNotification {
+  id: string;
+  kind: 'friday_picks' | 'pantry_check' | 'unrated_meals' | 'grocery_ready';
+  title: string;
+  description: string;
+  href: string;
+}
+
+export interface CravingIdea {
+  title: string;
+  source_url: string;
+  source_type: SourceType;
+  region: string;
+  flavor_profile: string;
+  why_to_try: string;
+  appeal_reason: string;
+  whats_new: string;
+  prep_time: string;
+  cook_time: string;
+  primary_protein: string;
+  nutrition_highlights: string[];
 }

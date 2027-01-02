@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import { GoogleGenAI, Type } from '@google/genai';
-import type { Ingredient, RecipeStep, SourceType } from '@/types/recipe';
+import type {
+  Ingredient,
+  NutritionProfile,
+  Recipe,
+  RecipeStep,
+  SourceType,
+} from '@/types/recipe';
 import { getGeminiModel } from '@/lib/supabase/config';
 import { parseNumericQuantity } from '@/lib/recipes/portion';
 import {
@@ -24,6 +30,7 @@ export interface ExtractionResult {
   cookTime: string;
   ingredients: Ingredient[];
   steps: RecipeStep[];
+  nutritionProfile?: NutritionProfile;
   method:
     | 'jsonld+gemini'
     | 'html+gemini'
@@ -103,10 +110,31 @@ const RECIPE_RESPONSE_SCHEMA = {
         properties: {
           text: {
             type: Type.STRING,
-            description: 'Clear, concise cooking step instruction.',
+            description:
+              'Clear, concise cooking step instruction using inline {{qty|unit}} tokens for every ingredient measurement (e.g., "Add {{1|cup}} rinsed masoor dal and {{2.5|cups}} water").',
           },
         },
         required: ['text'],
+      },
+    },
+    nutritionProfile: {
+      type: Type.OBJECT,
+      nullable: true,
+      properties: {
+        primary_protein: {
+          type: Type.STRING,
+          description: 'Main protein source (e.g. "Lentils", "Paneer", "Eggs", "Chickpeas", "Tofu").',
+        },
+        highlights: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: 'Up to 4 short nutrition tags like "High Protein", "High Iron", "Vitamin C", "High Fiber", "Low Sodium", "Low Cholesterol".',
+        },
+        dietary_tags: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: 'Short tags like "Vegetarian", "Instant Pot", "One-Pot", "Gluten-Free", "Contains Egg".',
+        },
       },
     },
   },
@@ -119,6 +147,7 @@ function sanitizeGeminiOutput(raw: unknown): {
   cookTime: string;
   ingredients: Ingredient[];
   steps: RecipeStep[];
+  nutritionProfile?: NutritionProfile;
 } | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
@@ -166,12 +195,28 @@ function sanitizeGeminiOutput(raw: unknown): {
         .filter((x): x is RecipeStep => x !== null)
     : [];
 
+  let nutritionProfile: NutritionProfile | undefined;
+  if (obj.nutritionProfile && typeof obj.nutritionProfile === 'object') {
+    const np = obj.nutritionProfile as Record<string, unknown>;
+    nutritionProfile = {
+      primary_protein:
+        typeof np.primary_protein === 'string' ? np.primary_protein.trim() : '',
+      highlights: Array.isArray(np.highlights)
+        ? np.highlights.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 5)
+        : [],
+      dietary_tags: Array.isArray(np.dietary_tags)
+        ? np.dietary_tags.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 5)
+        : [],
+    };
+  }
+
   return {
     baseServings,
     prepTime: typeof obj.prepTime === 'string' ? obj.prepTime.trim() : '',
     cookTime: typeof obj.cookTime === 'string' ? obj.cookTime.trim() : '',
     ingredients,
     steps,
+    ...(nutritionProfile ? { nutritionProfile } : {}),
   };
 }
 
@@ -312,10 +357,12 @@ export async function testGeminiConnection(): Promise<GeminiHealthResult> {
 
 const SHARED_INSTRUCTIONS = `You are structuring a home-cooked recipe for a clean, readable family cookbook.
 - INGREDIENTS: Extract EVERY ingredient mentioned in the source AND in the user's Notes (especially for video/manual recipes). Use clean numeric quantities (qty) as decimals (e.g., 0.5 for 1/2, 1.5 for 1 1/2) so portion scaling works accurately. Use null only for "to taste" or unquantified garnish.
+- INLINE STEP QUANTITY TOKENS (IMPORTANT): Whenever a preparation step mentions an ingredient quantity (matching the baseServings), wrap ONLY the number and unit in {{qty|unit}} so our website scales it live when the servings picker changes! Examples: "Add {{1|cup}} rinsed masoor dal, {{0.5|tsp}} turmeric, and {{2.5|cups}} water." / "Brown {{6|eggs}}." / "Heat {{1|tbsp}} coconut oil." Use decimals inside tokens (e.g. {{0.5|tsp}}, {{1.5|tbsp}}). Do NOT wrap cooking times or temperatures in {{...}}.
 - INSTANT POT FIRST / SINGLE METHOD ONLY: Whenever a source provides multiple cooking methods (e.g., [Section: Stovetop / Saucepan / Skillet] AND [Section: Instant Pot / Pressure Cooker]), extract ONLY the Instant Pot / Pressure Cooker method and completely discard all stovetop, saucepan, or skillet steps. If the source is stovetop-only while the user's Notes provide an Instant Pot adaptation, follow the user's Instant Pot Notes as authoritative.
 - APPLY NOTES DIRECTLY (SPECIFIC OVER BROAD): Layer ALL adjustments from the user's Notes directly into the canonical ingredient quantities/items and cooking steps. Specific explicit amounts override broad multipliers (e.g., if Notes say both "1/2 tsp chili powder keeps spice moderate" AND "1.5x spices", keep red chili powder at 0.5 tsp and scale the other spices 1.5x; if Notes say "Double ginger, garlic, tomato, onions, water", calculate and output the actual doubled quantities; if Notes say "Needed 2x salt", double the salt). Do NOT mention "originally", "tweaks", or "modifications".
 - COHERENT, REFINED STEPS: Write crisp, readable, chronological cooking steps (prep -> temper/sauté -> pressure cook/simmer -> finish/serve) that preserve EVERY exact measurement, Instant Pot mode (e.g., Sauté Normal vs Sauté Low), lid/release timing, temperature cue, and practical tip from the user's Notes. Omit blog filler/promotional text.
 - NO META FRAGMENTS AS STEPS: Never create a step out of meta-commentary like "~15-20 mins total (IP Sauté adaptation of Chef Ajay Chopra's recipe)". Put total time into prepTime/cookTime instead.
+- NUTRITION PROFILE: Populate nutritionProfile with primary_protein, concise highlights (High Protein, High Iron, Vitamin C, High Fiber, Low Sodium, Low Cholesterol), and dietary_tags (Vegetarian, Contains Egg, Instant Pot, One-Pot, etc.).
 - Return strictly valid JSON matching the schema.`;
 
 /**
@@ -496,4 +543,60 @@ User's Notes:
   }
 
   return buildNotesFallback(input.docNotes, warnings.length ? warnings.join(' | ') : undefined);
+}
+
+/**
+ * Applies a natural-language modification note directly onto an existing recipe's
+ * canonical ingredients and `{{qty|unit}}`-tokenized steps via Gemini.
+ */
+export async function applyNoteToRecipeWithGemini(
+  recipe: Pick<
+    Recipe,
+    'title' | 'base_servings' | 'prep_time' | 'cook_time' | 'ingredients' | 'steps' | 'doc_notes' | 'custom_notes'
+  >,
+  newNote: string
+): Promise<{
+  baseServings: number;
+  prepTime: string;
+  cookTime: string;
+  ingredients: Ingredient[];
+  steps: RecipeStep[];
+  nutritionProfile?: NutritionProfile;
+}> {
+  const ai = getGeminiClient();
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY is not configured.');
+  }
+
+  const prompt = `${SHARED_INSTRUCTIONS}
+
+You are updating an EXISTING recipe by applying the user's new kitchen note directly into its ingredients and steps (keeping everything else accurate and unchanged).
+
+Existing recipe: "${recipe.title}"
+Base servings: ${recipe.base_servings}
+Prep time: ${recipe.prep_time}
+Cook time: ${recipe.cook_time}
+Ingredients:
+${recipe.ingredients.map((i) => `- ${i.qty ?? ''} ${i.unit} ${i.item}`.trim()).join('\n')}
+Steps:
+${recipe.steps.map((s, idx) => `${idx + 1}. ${s.text}`).join('\n')}
+
+NEW NOTE TO APPLY:
+"${newNote}"`;
+
+  const response = await ai.models.generateContent({
+    model: getGeminiModel(),
+    contents: prompt,
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: RECIPE_RESPONSE_SCHEMA,
+    },
+  });
+
+  const parsed = response.text ? sanitizeGeminiOutput(JSON.parse(response.text)) : null;
+  if (!parsed || (parsed.ingredients.length === 0 && parsed.steps.length === 0)) {
+    throw new Error('Gemini returned empty recipe data while applying note.');
+  }
+
+  return parsed;
 }

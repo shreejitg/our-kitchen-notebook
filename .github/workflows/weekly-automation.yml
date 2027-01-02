@@ -1,0 +1,51 @@
+name: Weekly Recipe & Grocery Automation
+
+on:
+  schedule:
+    # Friday 20:45 UTC = 3:45 PM EST (winter) / 4:45 PM EDT (summer) — always before 5:00 PM ET
+    - cron: '45 20 * * 5'
+    # Sunday 12:30 UTC = 7:30 AM EST (winter) / 8:30 AM EDT (summer) — always before 9:00 AM ET Gemini Instacart run
+    - cron: '30 12 * * 0'
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'Which automation job to run manually'
+        required: true
+        type: choice
+        options:
+          - friday_picks
+          - sunday_groceries
+
+jobs:
+  run-weekly-job:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run Friday Recipe Picks & Email Mounica
+        if: github.event.schedule == '45 20 * * 5' || inputs.job == 'friday_picks'
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          SYNC_API_KEY: ${{ secrets.SYNC_API_KEY }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$SYNC_API_KEY" ]; then
+            echo "Missing APP_URL or SYNC_API_KEY GitHub Actions secrets."
+            exit 1
+          fi
+          curl --fail-with-body -sS -X POST "${APP_URL%/}/api/weekly/generate-picks" \
+            -H "Authorization: Bearer ${SYNC_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{"sendEmail": true}'
+
+      - name: Run Sunday Grocery Staging & Cart Email
+        if: github.event.schedule == '30 12 * * 0' || inputs.job == 'sunday_groceries'
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          SYNC_API_KEY: ${{ secrets.SYNC_API_KEY }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$SYNC_API_KEY" ]; then
+            echo "Missing APP_URL or SYNC_API_KEY GitHub Actions secrets."
+            exit 1
+          fi
+          curl --fail-with-body -sS -X POST "${APP_URL%/}/api/weekly/stage-groceries" \
+            -H "Authorization: Bearer ${SYNC_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{"sendEmail": true}'

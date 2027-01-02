@@ -13,7 +13,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import type { KitchenTip, Recipe } from '@/types/recipe';
+import type { EditorNotification, KitchenTip, Recipe } from '@/types/recipe';
 import { filterRecipes, getDistinctRegions } from '@/lib/recipes/search';
 
 interface RecipeLibraryProps {
@@ -21,6 +21,7 @@ interface RecipeLibraryProps {
   tips: KitchenTip[];
   mode: 'supabase' | 'demo';
   isEditor: boolean;
+  notifications?: EditorNotification[];
 }
 
 function splitFlavorTags(flavorProfile: string): string[] {
@@ -31,7 +32,13 @@ function splitFlavorTags(flavorProfile: string): string[] {
     .slice(0, 4);
 }
 
-export function RecipeLibrary({ recipes, tips, mode, isEditor }: RecipeLibraryProps) {
+export function RecipeLibrary({
+  recipes,
+  tips,
+  mode,
+  isEditor,
+  notifications = [],
+}: RecipeLibraryProps) {
   const [query, setQuery] = useState('');
   const [selectedRegion, setSelectedRegion] = useState('All');
   const [tipsOpen, setTipsOpen] = useState(false);
@@ -42,16 +49,29 @@ export function RecipeLibrary({ recipes, tips, mode, isEditor }: RecipeLibraryPr
     [recipes, query, selectedRegion]
   );
 
+  const topNotice = isEditor ? notifications[0] : undefined;
+
   return (
     <div className="space-y-8">
+      {/* Contextual reminder strip (signed-in editors ONLY) */}
+      {topNotice && (
+        <Link
+          href={topNotice.href}
+          className="block rounded-2xl border border-[var(--accent-border)]/50 bg-[var(--accent-soft)] px-4 py-3 text-xs sm:text-sm text-[var(--accent-text)] hover:border-[var(--accent)] transition"
+        >
+          <strong className="font-semibold">{topNotice.title}:</strong>{' '}
+          <span className="text-[var(--text)]">{topNotice.description}</span> →
+        </Link>
+      )}
+
       {/* Intro Heading */}
       <section className="space-y-2 max-w-2xl">
         <h1 className="font-editorial text-4xl sm:text-5xl tracking-tight text-[var(--text)] leading-[1.1]">
           Tried recipes, ready to cook.
         </h1>
         <p className="text-sm sm:text-base text-[var(--muted)] leading-relaxed">
-          Every recipe we’ve cooked from our Google Doc, complete with adjusted ingredients,
-          live portion scaling, and our kitchen notes.
+          Every recipe we’ve loved &amp; rated, complete with live portion scaling in both
+          ingredients and steps, plus our kitchen notes.
         </p>
       </section>
 

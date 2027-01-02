@@ -12,17 +12,22 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Sparkles,
+  Star,
 } from 'lucide-react';
-import type { Recipe } from '@/types/recipe';
+import type { Recipe, RecipeRating, SpiceLevel } from '@/types/recipe';
 import {
   formatQuantity,
   formatScaleFactor,
+  parseScaledStepSegments,
   scaleQuantity,
 } from '@/lib/recipes/portion';
 
 interface RecipeDetailViewProps {
   recipe: Recipe;
   isEditor: boolean;
+  currentUserEmail?: string | null;
+  initialRatings?: RecipeRating[];
 }
 
 interface StoredChecklist {
@@ -30,12 +35,111 @@ interface StoredChecklist {
   steps: number[];
 }
 
-export function RecipeDetailView({ recipe, isEditor }: RecipeDetailViewProps) {
+export function RecipeDetailView({
+  recipe: initialRecipe,
+  isEditor,
+  currentUserEmail,
+  initialRatings = [],
+}: RecipeDetailViewProps) {
+  const [recipe, setRecipe] = useState<Recipe>(initialRecipe);
   const storageKey = `okn-checklist-${recipe.slug}`;
   const [servings, setServings] = useState(recipe.base_servings || 4);
   const [checkedIngredients, setCheckedIngredients] = useState<Set<number>>(new Set());
   const [checkedSteps, setCheckedSteps] = useState<Set<number>>(new Set());
   const [hydrated, setHydrated] = useState(false);
+
+  // Inline note & AI recipe updater state
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteText, setNoteText] = useState('');
+  const [applyWithAi, setApplyWithAi] = useState(true);
+  const [savingNote, setSavingNote] = useState(false);
+  const [noteMsg, setNoteMsg] = useState<string | null>(null);
+  const [noteError, setNoteError] = useState<string | null>(null);
+
+  // Rating / Graduation state
+  const [ratings, setRatings] = useState<RecipeRating[]>(initialRatings);
+  const myExisting = ratings.find(
+    (r) => currentUserEmail && r.rated_by_email === currentUserEmail.toLowerCase()
+  );
+  const [myRating, setMyRating] = useState(myExisting?.rating ?? 5);
+  const [mySpice, setMySpice] = useState<SpiceLevel>(myExisting?.spice_level ?? 'just_right');
+  const [myNote, setMyNote] = useState(myExisting?.notes ?? '');
+  const [publishChecked, setPublishChecked] = useState(
+    recipe.status ? recipe.status === 'tried' : true
+  );
+  const [savingRating, setSavingRating] = useState(false);
+  const [ratingMsg, setRatingMsg] = useState<string | null>(null);
+
+  async function handleSaveNote(e: React.FormEvent) {
+    e.preventDefault();
+    if (!noteText.trim()) return;
+    setSavingNote(true);
+    setNoteError(null);
+    setNoteMsg(null);
+    try {
+      const res = await fetch(`/api/recipes/${recipe.id}/apply-note`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          note: noteText.trim(),
+          apply_to_recipe: applyWithAi,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNoteError(data.error || 'Could not save note.');
+      } else {
+        setRecipe(data.recipe as Recipe);
+        setNoteText('');
+        setNoteOpen(false);
+        setNoteMsg(
+          applyWithAi
+            ? 'Note saved and applied directly to ingredients & steps!'
+            : 'Note saved!'
+        );
+      }
+    } catch (err) {
+      setNoteError(err instanceof Error ? err.message : 'Network error.');
+    } finally {
+      setSavingNote(false);
+    }
+  }
+
+  async function handleSaveRating(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingRating(true);
+    setRatingMsg(null);
+    try {
+      const res = await fetch('/api/ratings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipe_id: recipe.id,
+          rating: myRating,
+          spice_level: mySpice,
+          would_make_again: myRating >= 3,
+          notes: myNote.trim(),
+          publish_to_cookbook: publishChecked,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.rating) {
+        const saved = data.rating as RecipeRating;
+        setRatings((prev) => [
+          saved,
+          ...prev.filter((r) => r.rated_by_email !== saved.rated_by_email),
+        ]);
+        setRecipe((prev) => ({ ...prev, status: data.recipeStatus }));
+        setRatingMsg(
+          data.recipeStatus === 'tried'
+            ? 'Saved rating & published in Cookbook!'
+            : 'Saved rating & updated taste profile.'
+        );
+      }
+    } finally {
+      setSavingRating(false);
+    }
+  }
 
   // Restore saved ingredient & step checklist progress from localStorage
   useEffect(() => {
@@ -195,22 +299,76 @@ export function RecipeDetailView({ recipe, isEditor }: RecipeDetailViewProps) {
         </div>
       </header>
 
-      {/* Kitchen Notes */}
-      {(recipe.doc_notes || recipe.custom_notes) && (
-        <section className="rounded-2xl border border-[var(--border)] border-l-4 border-l-[var(--accent)] bg-[var(--surface-subtle)] p-5 sm:p-6 space-y-2.5">
-          <div className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-            Notes
+      {/* Kitchen Notes + Inline AI Modification Form */}
+      {(recipe.doc_notes || recipe.custom_notes || isEditor) && (
+        <section className="rounded-2xl border border-[var(--border)] border-l-4 border-l-[var(--accent)] bg-[var(--surface-subtle)] p-5 sm:p-6 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
+              Notes
+            </div>
+            {isEditor && (
+              <button
+                type="button"
+                onClick={() => setNoteOpen((p) => !p)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {noteOpen ? 'Close' : '+ Add note / update recipe'}
+              </button>
+            )}
           </div>
+
           {recipe.doc_notes && (
             <p className="text-sm sm:text-[0.95rem] leading-relaxed text-[var(--text)]">
               {recipe.doc_notes}
             </p>
           )}
           {recipe.custom_notes && (
-            <p className="text-sm sm:text-[0.95rem] leading-relaxed text-[var(--text)] pt-2 border-t border-[var(--border)]">
-              <strong className="font-medium">Extra kitchen notes:</strong>{' '}
+            <p className="text-sm sm:text-[0.95rem] leading-relaxed text-[var(--text)] whitespace-pre-line pt-2 border-t border-[var(--border)]">
               {recipe.custom_notes}
             </p>
+          )}
+          {!recipe.doc_notes && !recipe.custom_notes && !noteOpen && (
+            <p className="text-xs text-[var(--muted)] italic">
+              No notes yet. Add a note to tweak quantities or steps directly.
+            </p>
+          )}
+
+          {noteMsg && (
+            <p className="text-xs font-medium text-[var(--success)]">{noteMsg}</p>
+          )}
+          {noteError && (
+            <p className="text-xs font-medium text-[var(--danger)]">{noteError}</p>
+          )}
+
+          {isEditor && noteOpen && (
+            <form onSubmit={handleSaveNote} className="space-y-2.5 pt-2 border-t border-[var(--border)]">
+              <textarea
+                rows={2}
+                required
+                placeholder='e.g., "Double onions, tomatoes, and water; keep chili powder at 1/2 tsp"'
+                value={noteText}
+                onChange={(e) => setNoteText(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm text-[var(--text)]"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--muted)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={applyWithAi}
+                    onChange={(e) => setApplyWithAi(e.target.checked)}
+                  />
+                  Auto-apply to ingredients &amp; steps with Gemini
+                </label>
+                <button
+                  type="submit"
+                  disabled={savingNote}
+                  className="px-4 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+                >
+                  {savingNote ? 'Updating...' : applyWithAi ? 'Save & Apply' : 'Save Note'}
+                </button>
+              </div>
+            </form>
           )}
         </section>
       )}
@@ -383,7 +541,22 @@ export function RecipeDetailView({ recipe, isEditor }: RecipeDetailViewProps) {
                               done ? 'line-through text-[var(--muted)]' : 'text-[var(--text)]'
                             }`}
                           >
-                            {step.text}
+                            {parseScaledStepSegments(
+                              step.text,
+                              recipe.base_servings || 4,
+                              servings
+                            ).map((seg, sIdx) =>
+                              seg.type === 'quantity' ? (
+                                <strong
+                                  key={sIdx}
+                                  className="font-semibold tabular-nums text-[var(--accent-text)]"
+                                >
+                                  {seg.value}
+                                </strong>
+                              ) : (
+                                <span key={sIdx}>{seg.value}</span>
+                              )
+                            )}
                           </p>
                         </div>
                       </div>
@@ -395,6 +568,113 @@ export function RecipeDetailView({ recipe, isEditor }: RecipeDetailViewProps) {
           )}
         </section>
       </div>
+
+      {/* Ratings & Graduation Card (Editors only) */}
+      {isEditor && (
+        <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-editorial text-2xl text-[var(--text)]">
+                Ratings &amp; Taste Feedback
+              </h2>
+              <p className="text-xs text-[var(--muted)]">
+                {recipe.status === 'tried'
+                  ? 'Published in the public Cookbook.'
+                  : 'Private until rated 3★+ (or checked Publish below).'}
+              </p>
+            </div>
+            {ratings.length > 0 && (
+              <div className="flex flex-wrap gap-2 text-xs">
+                {ratings.map((r) => (
+                  <span
+                    key={r.id}
+                    className="px-3 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--border)] text-[var(--text)]"
+                  >
+                    <strong>{r.rated_by_email.split('@')[0]}</strong>: {r.rating}★
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <form onSubmit={handleSaveRating} className="space-y-3">
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="flex items-center gap-1">
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <button
+                    key={star}
+                    type="button"
+                    onClick={() => {
+                      setMyRating(star);
+                      setPublishChecked(star >= 3);
+                    }}
+                    className="p-0.5 cursor-pointer"
+                    aria-label={`Rate ${star} stars`}
+                  >
+                    <Star
+                      className={`w-6 h-6 transition ${
+                        star <= myRating
+                          ? 'fill-[var(--accent)] text-[var(--accent)]'
+                          : 'text-[var(--border-strong)]'
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5 text-xs">
+                {(['too_mild', 'just_right', 'too_spicy'] as SpiceLevel[]).map((level) => (
+                  <button
+                    key={level}
+                    type="button"
+                    onClick={() => setMySpice(level)}
+                    className={`px-3 py-1 rounded-full border cursor-pointer ${
+                      mySpice === level
+                        ? 'bg-[var(--text)] text-[var(--bg)] border-transparent font-medium'
+                        : 'border-[var(--border)] text-[var(--muted)]'
+                    }`}
+                  >
+                    {level === 'too_mild'
+                      ? 'Too Mild'
+                      : level === 'just_right'
+                      ? 'Just Right'
+                      : 'Too Spicy'}
+                  </button>
+                ))}
+              </div>
+
+              <label className="ml-auto inline-flex items-center gap-1.5 text-xs text-[var(--muted)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={publishChecked}
+                  onChange={(e) => setPublishChecked(e.target.checked)}
+                />
+                Publish to Cookbook
+              </label>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                placeholder="Any notes on flavor, texture, or spice for future Friday picks..."
+                value={myNote}
+                onChange={(e) => setMyNote(e.target.value)}
+                className="flex-1 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-sm text-[var(--text)]"
+              />
+              <button
+                type="submit"
+                disabled={savingRating}
+                className="px-5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {savingRating ? 'Saving...' : myExisting ? 'Update Rating' : 'Save Rating'}
+              </button>
+            </div>
+            {ratingMsg && (
+              <p className="text-xs font-medium text-[var(--success)]">{ratingMsg}</p>
+            )}
+          </form>
+        </section>
+      )}
     </article>
   );
 }
