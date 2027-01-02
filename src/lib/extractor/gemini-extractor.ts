@@ -9,6 +9,7 @@ import type {
 } from '@/types/recipe';
 import { getGeminiModel } from '@/lib/supabase/config';
 import { parseNumericQuantity } from '@/lib/recipes/portion';
+import type { VoiceEditProposal, VoiceNewRecipeDraft } from '@/lib/recipes/voice';
 import {
   extractJsonLdRecipeFromHtml,
   fetchPageHtml,
@@ -599,4 +600,269 @@ NEW NOTE TO APPLY:
   }
 
   return parsed;
+}
+
+const VOICE_CULINARY_CONTEXT = `Pay special attention to Indian and South Indian culinary terms and Instant Pot vocabulary (e.g., hing/asafoetida, jeera, rai/mustard seeds, toor/moong/masoor/urad dal, chana, tadka/tempering, amchur, kasuri methi, garam masala, sambar powder, rasam, keerai, thoran, kuzhambu, curry leaves, green chili, ginger-garlic paste, ghee, paneer, jaggery, tamarind, Instant Pot Sauté Normal/Low, Pressure Cook/Manual High, Natural Release (NR), Quick Release (QR)).`;
+
+const VOICE_EDIT_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    transcript: {
+      type: Type.STRING,
+      description: 'Accurate verbatim transcript of the spoken recipe modification.',
+    },
+    changeSummary: {
+      type: Type.STRING,
+      description: 'Crisp 1-2 sentence summary describing what changed in the recipe.',
+    },
+    noteToAppend: {
+      type: Type.STRING,
+      description: 'Short readable kitchen note capturing this tweak to save under Notes.',
+    },
+    ...RECIPE_RESPONSE_SCHEMA.properties,
+  },
+  required: [
+    'transcript',
+    'changeSummary',
+    'noteToAppend',
+    'baseServings',
+    'prepTime',
+    'cookTime',
+    'ingredients',
+    'steps',
+  ],
+};
+
+const VOICE_NEW_RECIPE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    transcript: {
+      type: Type.STRING,
+      description: 'Accurate verbatim transcript of the spoken recipe dictation.',
+    },
+    title: {
+      type: Type.STRING,
+      description: 'Clean cookbook recipe title.',
+    },
+    region: {
+      type: Type.STRING,
+      description: 'Cuisine or region (e.g., "South Indian (Tamil Nadu)", "Indian", or "").',
+    },
+    flavorProfile: {
+      type: Type.STRING,
+      description: 'Short flavor description (e.g., "Warm, tangy, moderately spiced with garlic and curry leaves").',
+    },
+    whyToTry: {
+      type: Type.STRING,
+      description: 'Brief 1-sentence reason why this dish is worth making.',
+    },
+    notes: {
+      type: Type.STRING,
+      description: 'Any extra tips, serving suggestions, or storage notes mentioned.',
+    },
+    ...RECIPE_RESPONSE_SCHEMA.properties,
+  },
+  required: [
+    'transcript',
+    'title',
+    'region',
+    'flavorProfile',
+    'whyToTry',
+    'notes',
+    'baseServings',
+    'prepTime',
+    'cookTime',
+    'ingredients',
+    'steps',
+  ],
+};
+
+export type VoiceInput =
+  | { audioBase64: string; mimeType: string }
+  | { transcript: string };
+
+/**
+ * Listens to a spoken modification (or re-processes an edited transcript) with
+ * the existing recipe in context and proposes updated canonical ingredients,
+ * `{{qty|unit}}`-tokenized steps, summary, and note — without saving yet.
+ */
+export async function proposeRecipeEditFromVoice(
+  recipe: Pick<
+    Recipe,
+    'title' | 'base_servings' | 'prep_time' | 'cook_time' | 'ingredients' | 'steps' | 'doc_notes' | 'custom_notes'
+  >,
+  input: VoiceInput
+): Promise<VoiceEditProposal> {
+  const ai = getGeminiClient();
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY is not configured.');
+  }
+
+  const inputInstruction =
+    'audioBase64' in input
+      ? '1. Transcribe the attached audio accurately into "transcript".'
+      : `1. Preserve the user's edited transcript below in "transcript":\n"${input.transcript}"`;
+
+  const prompt = `${SHARED_INSTRUCTIONS}
+${VOICE_CULINARY_CONTEXT}
+
+You are updating an EXISTING recipe from the user's spoken modification.
+${inputInstruction}
+2. Apply ONLY the requested modifications directly into the canonical ingredients and {{qty|unit}}-tokenized steps, keeping everything else accurate and unchanged.
+3. Write a concise 1-2 sentence "changeSummary" explaining what changed, and a short "noteToAppend" suitable for the recipe's Notes section.
+
+Existing recipe: "${recipe.title}"
+Base servings: ${recipe.base_servings}
+Prep time: ${recipe.prep_time}
+Cook time: ${recipe.cook_time}
+Ingredients:
+${recipe.ingredients.map((i) => `- ${i.qty ?? ''} ${i.unit} ${i.item}`.trim()).join('\n') || '(none yet)'}
+Steps:
+${recipe.steps.map((s, idx) => `${idx + 1}. ${s.text}`).join('\n') || '(none yet)'}`;
+
+  const contents =
+    'audioBase64' in input
+      ? [
+          {
+            role: 'user',
+            parts: [
+              { text: prompt },
+              {
+                inlineData: {
+                  mimeType: input.mimeType,
+                  data: input.audioBase64,
+                },
+              },
+            ],
+          },
+        ]
+      : prompt;
+
+  const response = await ai.models.generateContent({
+    model: getGeminiModel(),
+    contents,
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: VOICE_EDIT_RESPONSE_SCHEMA,
+    },
+  });
+
+  if (!response.text) {
+    throw new Error('Gemini returned an empty response for voice edit.');
+  }
+
+  const raw = JSON.parse(response.text) as Record<string, unknown>;
+  const sanitized = sanitizeGeminiOutput(raw);
+  if (!sanitized || (sanitized.ingredients.length === 0 && sanitized.steps.length === 0)) {
+    throw new Error('Gemini returned empty recipe data from the voice clip.');
+  }
+
+  const transcript =
+    typeof raw.transcript === 'string' && raw.transcript.trim()
+      ? raw.transcript.trim()
+      : 'transcript' in input
+        ? input.transcript.trim()
+        : '';
+
+  const changeSummary =
+    typeof raw.changeSummary === 'string' && raw.changeSummary.trim()
+      ? raw.changeSummary.trim()
+      : 'Updated recipe based on your voice note.';
+
+  const noteToAppend =
+    typeof raw.noteToAppend === 'string' && raw.noteToAppend.trim()
+      ? raw.noteToAppend.trim()
+      : transcript;
+
+  return {
+    transcript,
+    changeSummary,
+    noteToAppend,
+    ...sanitized,
+  };
+}
+
+/**
+ * Transcribes a spoken new-recipe dictation (or re-processes an edited transcript)
+ * into a structured draft ready to populate `/recipes/new`.
+ */
+export async function draftNewRecipeFromVoice(
+  input: VoiceInput
+): Promise<VoiceNewRecipeDraft> {
+  const ai = getGeminiClient();
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY is not configured.');
+  }
+
+  const inputInstruction =
+    'audioBase64' in input
+      ? 'Transcribe the attached audio accurately into "transcript", then build a complete structured recipe draft from what the speaker described.'
+      : `Use the edited transcript below (preserve it in "transcript") and build a complete structured recipe draft:\n"${input.transcript}"`;
+
+  const prompt = `${SHARED_INSTRUCTIONS}
+${VOICE_CULINARY_CONTEXT}
+
+${inputInstruction}
+- Infer sensible title, region, flavorProfile, whyToTry, baseServings (default 4 if unspecified), prepTime, cookTime, and nutritionProfile if clear from the speech.
+- Put any extra tips, variations, or serving notes into "notes".
+- Wrap ingredient quantities mentioned inside preparation steps in {{qty|unit}} tokens so live portion scaling works immediately.`;
+
+  const contents =
+    'audioBase64' in input
+      ? [
+          {
+            role: 'user',
+            parts: [
+              { text: prompt },
+              {
+                inlineData: {
+                  mimeType: input.mimeType,
+                  data: input.audioBase64,
+                },
+              },
+            ],
+          },
+        ]
+      : prompt;
+
+  const response = await ai.models.generateContent({
+    model: getGeminiModel(),
+    contents,
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: VOICE_NEW_RECIPE_SCHEMA,
+    },
+  });
+
+  if (!response.text) {
+    throw new Error('Gemini returned an empty response for voice draft.');
+  }
+
+  const raw = JSON.parse(response.text) as Record<string, unknown>;
+  const sanitized = sanitizeGeminiOutput(raw);
+  if (!sanitized) {
+    throw new Error('Could not structure a recipe from that recording.');
+  }
+
+  const transcript =
+    typeof raw.transcript === 'string' && raw.transcript.trim()
+      ? raw.transcript.trim()
+      : 'transcript' in input
+        ? input.transcript.trim()
+        : '';
+
+  return {
+    transcript,
+    title: typeof raw.title === 'string' ? raw.title.trim() : '',
+    region: typeof raw.region === 'string' ? raw.region.trim() : '',
+    flavor_profile: typeof raw.flavorProfile === 'string' ? raw.flavorProfile.trim() : '',
+    why_to_try: typeof raw.whyToTry === 'string' ? raw.whyToTry.trim() : '',
+    base_servings: sanitized.baseServings,
+    prep_time: sanitized.prepTime,
+    cook_time: sanitized.cookTime,
+    custom_notes: typeof raw.notes === 'string' ? raw.notes.trim() : '',
+    ingredients: sanitized.ingredients,
+    steps: sanitized.steps,
+    ...(sanitized.nutritionProfile ? { nutrition_profile: sanitized.nutritionProfile } : {}),
+  };
 }

@@ -141,6 +141,7 @@ export async function createRecipe(
       cook_time: input.cook_time ?? '',
       ingredients: input.ingredients ?? [],
       steps: input.steps ?? [],
+      ...(input.nutrition_profile ? { nutrition_profile: input.nutrition_profile } : {}),
       doc_notes: input.doc_notes ?? '',
       custom_notes: input.custom_notes ?? '',
       is_manually_edited: true,
@@ -177,6 +178,7 @@ export async function updateRecipeById(
   if (patch.cook_time !== undefined) updatePayload.cook_time = patch.cook_time;
   if (patch.ingredients !== undefined) updatePayload.ingredients = patch.ingredients;
   if (patch.steps !== undefined) updatePayload.steps = patch.steps;
+  if (patch.nutrition_profile !== undefined) updatePayload.nutrition_profile = patch.nutrition_profile;
   if (patch.doc_notes !== undefined) updatePayload.doc_notes = patch.doc_notes;
   if (patch.custom_notes !== undefined) updatePayload.custom_notes = patch.custom_notes;
 

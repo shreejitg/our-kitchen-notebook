@@ -94,6 +94,7 @@ export const RecipeCreateSchema = z.object({
   cook_time: z.string().trim().max(80).optional().default(''),
   ingredients: z.array(IngredientSchema).optional().default([]),
   steps: z.array(RecipeStepSchema).optional().default([]),
+  nutrition_profile: NutritionProfileSchema.optional(),
   doc_notes: z.string().trim().max(5000).optional().default(''),
   custom_notes: z.string().trim().max(5000).optional().default(''),
 });
@@ -112,6 +113,7 @@ export const RecipePatchSchema = z.object({
   cook_time: z.string().trim().max(80).optional(),
   ingredients: z.array(IngredientSchema).optional(),
   steps: z.array(RecipeStepSchema).optional(),
+  nutrition_profile: NutritionProfileSchema.optional(),
   doc_notes: z.string().trim().max(5000).optional(),
   custom_notes: z.string().trim().max(5000).optional(),
   is_manually_edited: z.boolean().optional(),

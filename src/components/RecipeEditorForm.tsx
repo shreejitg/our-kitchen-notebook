@@ -1,10 +1,16 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
-import type { Recipe, SourceType } from '@/types/recipe';
+import { ArrowLeft, Mic, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import type { NutritionProfile, Recipe, SourceType } from '@/types/recipe';
+import {
+  VOICE_EDIT_DRAFT_STORAGE_PREFIX,
+  type StoredVoiceEditDraft,
+  type VoiceNewRecipeDraft,
+} from '@/lib/recipes/voice';
+import { VoiceRecorderButton } from './VoiceRecorderButton';
 
 interface IngredientDraft {
   qty: string;
@@ -39,6 +45,19 @@ export function RecipeEditorForm({ mode, initialRecipe }: RecipeEditorFormProps)
   const [cookTime, setCookTime] = useState(initialRecipe?.cook_time || '');
   const [docNotes, setDocNotes] = useState(initialRecipe?.doc_notes || '');
   const [customNotes, setCustomNotes] = useState(initialRecipe?.custom_notes || '');
+  const [nutritionProfile, setNutritionProfile] = useState<NutritionProfile | undefined>(
+    initialRecipe?.nutrition_profile
+  );
+
+  // Voice dictation (create mode) & voice draft hydration (edit mode)
+  const [voiceProcessing, setVoiceProcessing] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
+  const [voiceTranscript, setVoiceTranscript] = useState('');
+  const [voiceDraftBanner, setVoiceDraftBanner] = useState<{
+    changeSummary: string;
+    transcript: string;
+  } | null>(null);
 
   const [ingredients, setIngredients] = useState<IngredientDraft[]>(() =>
     initialRecipe?.ingredients?.length
@@ -62,6 +81,135 @@ export function RecipeEditorForm({ mode, initialRecipe }: RecipeEditorFormProps)
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (mode !== 'edit' || !initialRecipe) return;
+    const key = VOICE_EDIT_DRAFT_STORAGE_PREFIX + initialRecipe.id;
+    try {
+      const raw = sessionStorage.getItem(key);
+      if (!raw) return;
+      const draft = JSON.parse(raw) as StoredVoiceEditDraft;
+      sessionStorage.removeItem(key);
+
+      if (draft.base_servings) setBaseServings(String(draft.base_servings));
+      if (typeof draft.prep_time === 'string') setPrepTime(draft.prep_time);
+      if (typeof draft.cook_time === 'string') setCookTime(draft.cook_time);
+      if (typeof draft.custom_notes === 'string') setCustomNotes(draft.custom_notes);
+      if (draft.nutrition_profile) setNutritionProfile(draft.nutrition_profile);
+      if (Array.isArray(draft.ingredients) && draft.ingredients.length > 0) {
+        setIngredients(
+          draft.ingredients.map((i) => ({
+            qty: i.qty !== null && i.qty !== undefined ? String(i.qty) : '',
+            unit: i.unit || '',
+            item: i.item || '',
+          }))
+        );
+      }
+      if (Array.isArray(draft.steps) && draft.steps.length > 0) {
+        setSteps(draft.steps.map((s) => ({ text: s.text || '' })));
+      }
+      setVoiceDraftBanner({
+        changeSummary: draft.changeSummary || 'Applied your voice modification draft.',
+        transcript: draft.transcript || '',
+      });
+    } catch {
+      // Ignore invalid or inaccessible sessionStorage
+    }
+  }, [mode, initialRecipe]);
+
+  function revertToSavedRecipe() {
+    if (!initialRecipe) return;
+    setBaseServings(String(initialRecipe.base_servings || 4));
+    setPrepTime(initialRecipe.prep_time || '');
+    setCookTime(initialRecipe.cook_time || '');
+    setCustomNotes(initialRecipe.custom_notes || '');
+    setNutritionProfile(initialRecipe.nutrition_profile);
+    setIngredients(
+      initialRecipe.ingredients?.length
+        ? initialRecipe.ingredients.map((i) => ({
+            qty: i.qty !== null && i.qty !== undefined ? String(i.qty) : '',
+            unit: i.unit || '',
+            item: i.item || '',
+          }))
+        : [{ qty: '', unit: '', item: '' }]
+    );
+    setSteps(
+      initialRecipe.steps?.length
+        ? initialRecipe.steps.map((s) => ({ text: s.text || '' }))
+        : [{ text: '' }]
+    );
+    setVoiceDraftBanner(null);
+  }
+
+  function applyVoiceNewDraft(draft: VoiceNewRecipeDraft) {
+    if (draft.title) setTitle(draft.title);
+    if (draft.region) setRegion(draft.region);
+    if (draft.flavor_profile) setFlavorProfile(draft.flavor_profile);
+    if (draft.why_to_try) setWhyToTry(draft.why_to_try);
+    if (draft.base_servings) setBaseServings(String(draft.base_servings));
+    setPrepTime(draft.prep_time || '');
+    setCookTime(draft.cook_time || '');
+    setCustomNotes(draft.custom_notes || '');
+    if (draft.nutrition_profile) setNutritionProfile(draft.nutrition_profile);
+    if (Array.isArray(draft.ingredients) && draft.ingredients.length > 0) {
+      setIngredients(
+        draft.ingredients.map((i) => ({
+          qty: i.qty !== null && i.qty !== undefined ? String(i.qty) : '',
+          unit: i.unit || '',
+          item: i.item || '',
+        }))
+      );
+    }
+    if (Array.isArray(draft.steps) && draft.steps.length > 0) {
+      setSteps(draft.steps.map((s) => ({ text: s.text || '' })));
+    }
+    setVoiceTranscript(draft.transcript || '');
+    setVoiceMsg(
+      'Form filled from your recording — review or tweak any field below and click Create recipe.'
+    );
+  }
+
+  async function requestVoiceDraft(formData: FormData) {
+    setVoiceProcessing(true);
+    setVoiceError(null);
+    setVoiceMsg(null);
+    try {
+      const res = await fetch('/api/recipes/voice-draft', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setVoiceError(data.error || 'Could not process voice dictation.');
+      } else {
+        applyVoiceNewDraft(data.draft as VoiceNewRecipeDraft);
+      }
+    } catch (err) {
+      setVoiceError(err instanceof Error ? err.message : 'Network error.');
+    } finally {
+      setVoiceProcessing(false);
+    }
+  }
+
+  async function handleVoiceDraftAudio(blob: Blob, mimeType: string) {
+    const formData = new FormData();
+    const ext = mimeType.includes('mp4') || mimeType.includes('m4a')
+      ? 'm4a'
+      : mimeType.includes('ogg')
+        ? 'ogg'
+        : mimeType.includes('wav')
+          ? 'wav'
+          : 'webm';
+    formData.append('audio', blob, `new-recipe.${ext}`);
+    await requestVoiceDraft(formData);
+  }
+
+  async function handleRefillFromTranscript() {
+    if (!voiceTranscript.trim()) return;
+    const formData = new FormData();
+    formData.append('transcript', voiceTranscript.trim());
+    await requestVoiceDraft(formData);
+  }
 
   function updateIngredient(idx: number, field: keyof IngredientDraft, value: string) {
     setIngredients((prev) =>
@@ -110,6 +258,7 @@ export function RecipeEditorForm({ mode, initialRecipe }: RecipeEditorFormProps)
           text: s.text.trim(),
           modification: null,
         })),
+      ...(nutritionProfile ? { nutrition_profile: nutritionProfile } : {}),
     };
 
     try {
@@ -193,6 +342,91 @@ export function RecipeEditorForm({ mode, initialRecipe }: RecipeEditorFormProps)
         <div className="rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger)]">
           {error}
         </div>
+      )}
+
+      {mode === 'edit' && voiceDraftBanner && (
+        <section className="rounded-2xl border border-[var(--accent)]/35 bg-[var(--accent-soft)]/50 px-5 py-4 flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0 flex-1">
+            <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">
+              <Sparkles className="w-3.5 h-3.5" />
+              Loaded your voice-edited draft — tweak any field below and click Save changes.
+            </p>
+            <p className="text-sm text-[var(--text)]">{voiceDraftBanner.changeSummary}</p>
+            {voiceDraftBanner.transcript && (
+              <p className="text-xs text-[var(--muted)] italic">
+                “{voiceDraftBanner.transcript}”
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={revertToSavedRecipe}
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] text-xs font-medium text-[var(--text)] hover:border-[var(--accent)] cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Revert to saved
+          </button>
+        </section>
+      )}
+
+      {mode === 'create' && (
+        <section className="rounded-3xl border border-[var(--accent)]/30 bg-[var(--surface-subtle)] p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1 max-w-xl">
+              <h2 className="font-editorial text-2xl text-[var(--text)] inline-flex items-center gap-2">
+                <Mic className="w-5 h-5 text-[var(--accent)]" />
+                Dictate Recipe by Voice
+              </h2>
+              <p className="text-xs sm:text-sm text-[var(--muted)] leading-relaxed">
+                Speak naturally — name the dish, servings, ingredients, and steps. Gemini
+                will fill out the entire form below so you can quickly review or tweak any box.
+              </p>
+            </div>
+            <VoiceRecorderButton
+              idleLabel="Dictate recipe"
+              processingLabel="Transcribing & filling form..."
+              stopLabel="Stop & Fill Form"
+              processing={voiceProcessing}
+              variant="primary"
+              onAudioCaptured={handleVoiceDraftAudio}
+              onError={(msg) => setVoiceError(msg)}
+            />
+          </div>
+
+          {voiceError && (
+            <div className="rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger)]">
+              {voiceError}
+            </div>
+          )}
+
+          {voiceMsg && (
+            <p className="text-xs font-medium text-[var(--success)]">{voiceMsg}</p>
+          )}
+
+          {voiceTranscript && (
+            <div className="space-y-2 pt-3 border-t border-[var(--border)]">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
+                What Gemini heard
+              </label>
+              <textarea
+                rows={3}
+                value={voiceTranscript}
+                onChange={(e) => setVoiceTranscript(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm text-[var(--text)]"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={voiceProcessing || !voiceTranscript.trim()}
+                  onClick={handleRefillFromTranscript}
+                  className="px-3.5 py-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] text-xs font-medium text-[var(--text)] hover:border-[var(--accent)] cursor-pointer disabled:opacity-50"
+                >
+                  Re-fill from edited transcript
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
       )}
 
       {/* Metadata */}

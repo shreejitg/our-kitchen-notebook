@@ -1,12 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
   ArrowUpRight,
   Check,
   Clock,
+  Mic,
   Minus,
   Pencil,
   Play,
@@ -14,6 +16,7 @@ import {
   RotateCcw,
   Sparkles,
   Star,
+  Undo2,
 } from 'lucide-react';
 import type { Recipe, RecipeRating, SpiceLevel } from '@/types/recipe';
 import {
@@ -22,6 +25,12 @@ import {
   parseScaledStepSegments,
   scaleQuantity,
 } from '@/lib/recipes/portion';
+import {
+  VOICE_EDIT_DRAFT_STORAGE_PREFIX,
+  type StoredVoiceEditDraft,
+  type VoiceEditProposal,
+} from '@/lib/recipes/voice';
+import { VoiceRecorderButton } from './VoiceRecorderButton';
 
 interface RecipeDetailViewProps {
   recipe: Recipe;
@@ -41,12 +50,25 @@ export function RecipeDetailView({
   currentUserEmail,
   initialRatings = [],
 }: RecipeDetailViewProps) {
+  const router = useRouter();
+  const voicePanelRef = useRef<HTMLElement | null>(null);
   const [recipe, setRecipe] = useState<Recipe>(initialRecipe);
   const storageKey = `okn-checklist-${recipe.slug}`;
   const [servings, setServings] = useState(recipe.base_servings || 4);
   const [checkedIngredients, setCheckedIngredients] = useState<Set<number>>(new Set());
   const [checkedSteps, setCheckedSteps] = useState<Set<number>>(new Set());
   const [hydrated, setHydrated] = useState(false);
+
+  // Voice modification state
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voiceProcessing, setVoiceProcessing] = useState(false);
+  const [voiceSaving, setVoiceSaving] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [proposal, setProposal] = useState<VoiceEditProposal | null>(null);
+  const [editedTranscript, setEditedTranscript] = useState('');
+  const [appendVoiceNote, setAppendVoiceNote] = useState(true);
+  const [previousSnapshot, setPreviousSnapshot] = useState<Recipe | null>(null);
+  const [undoing, setUndoing] = useState(false);
 
   // Inline note & AI recipe updater state
   const [noteOpen, setNoteOpen] = useState(false);
@@ -103,6 +125,163 @@ export function RecipeDetailView({
     } finally {
       setSavingNote(false);
     }
+  }
+
+  function openVoicePanel() {
+    setVoiceOpen(true);
+    setVoiceError(null);
+    setTimeout(() => {
+      voicePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 50);
+  }
+
+  async function requestVoiceProposal(formData: FormData) {
+    setVoiceProcessing(true);
+    setVoiceError(null);
+    setNoteMsg(null);
+    try {
+      const res = await fetch(`/api/recipes/${recipe.id}/voice-edit`, {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setVoiceError(data.error || 'Could not process voice modification.');
+      } else {
+        const nextProposal = data.proposal as VoiceEditProposal;
+        setProposal(nextProposal);
+        setEditedTranscript(nextProposal.transcript);
+      }
+    } catch (err) {
+      setVoiceError(err instanceof Error ? err.message : 'Network error.');
+    } finally {
+      setVoiceProcessing(false);
+    }
+  }
+
+  async function handleVoiceAudio(blob: Blob, mimeType: string) {
+    const formData = new FormData();
+    const ext = mimeType.includes('mp4') || mimeType.includes('m4a')
+      ? 'm4a'
+      : mimeType.includes('ogg')
+        ? 'ogg'
+        : mimeType.includes('wav')
+          ? 'wav'
+          : 'webm';
+    formData.append('audio', blob, `voice-edit.${ext}`);
+    await requestVoiceProposal(formData);
+  }
+
+  async function handleReapplyTranscript() {
+    if (!editedTranscript.trim()) return;
+    const formData = new FormData();
+    formData.append('transcript', editedTranscript.trim());
+    await requestVoiceProposal(formData);
+  }
+
+  function buildMergedVoiceNotes(noteToAppend: string): string {
+    const trimmed = noteToAppend.trim();
+    if (!appendVoiceNote || !trimmed) return recipe.custom_notes || '';
+    return recipe.custom_notes?.trim()
+      ? `${recipe.custom_notes.trim()}\n• ${trimmed}`
+      : trimmed;
+  }
+
+  async function handleSaveProposal() {
+    if (!proposal) return;
+    setVoiceSaving(true);
+    setVoiceError(null);
+    try {
+      const mergedNotes = buildMergedVoiceNotes(proposal.noteToAppend);
+      const res = await fetch(`/api/recipes/${recipe.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          base_servings: proposal.baseServings,
+          prep_time: proposal.prepTime,
+          cook_time: proposal.cookTime,
+          ingredients: proposal.ingredients,
+          steps: proposal.steps,
+          custom_notes: mergedNotes,
+          ...(proposal.nutritionProfile ? { nutrition_profile: proposal.nutritionProfile } : {}),
+          is_manually_edited: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setVoiceError(data.error || 'Could not save voice changes.');
+      } else {
+        setPreviousSnapshot(recipe);
+        setRecipe(data.recipe as Recipe);
+        setProposal(null);
+        setVoiceOpen(false);
+        setNoteMsg(`Saved voice update: ${proposal.changeSummary}`);
+      }
+    } catch (err) {
+      setVoiceError(err instanceof Error ? err.message : 'Network error.');
+    } finally {
+      setVoiceSaving(false);
+    }
+  }
+
+  async function handleUndoVoiceSave() {
+    if (!previousSnapshot) return;
+    setUndoing(true);
+    setVoiceError(null);
+    try {
+      const res = await fetch(`/api/recipes/${recipe.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          base_servings: previousSnapshot.base_servings,
+          prep_time: previousSnapshot.prep_time,
+          cook_time: previousSnapshot.cook_time,
+          ingredients: previousSnapshot.ingredients,
+          steps: previousSnapshot.steps,
+          custom_notes: previousSnapshot.custom_notes,
+          ...(previousSnapshot.nutrition_profile
+            ? { nutrition_profile: previousSnapshot.nutrition_profile }
+            : {}),
+          is_manually_edited: previousSnapshot.is_manually_edited,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.recipe) {
+        setRecipe(data.recipe as Recipe);
+        setPreviousSnapshot(null);
+        setNoteMsg('Reverted to the previous version of this recipe.');
+      } else {
+        setNoteError(data.error || 'Could not undo last change.');
+      }
+    } catch (err) {
+      setNoteError(err instanceof Error ? err.message : 'Network error.');
+    } finally {
+      setUndoing(false);
+    }
+  }
+
+  function handleFineTuneInEditor() {
+    if (!proposal) return;
+    const draft: StoredVoiceEditDraft = {
+      base_servings: proposal.baseServings,
+      prep_time: proposal.prepTime,
+      cook_time: proposal.cookTime,
+      custom_notes: buildMergedVoiceNotes(proposal.noteToAppend),
+      ingredients: proposal.ingredients,
+      steps: proposal.steps,
+      ...(proposal.nutritionProfile ? { nutrition_profile: proposal.nutritionProfile } : {}),
+      transcript: editedTranscript || proposal.transcript,
+      changeSummary: proposal.changeSummary,
+    };
+    try {
+      sessionStorage.setItem(
+        VOICE_EDIT_DRAFT_STORAGE_PREFIX + recipe.id,
+        JSON.stringify(draft)
+      );
+    } catch {
+      // Ignore storage quota issues and still navigate
+    }
+    router.push(`/recipes/${recipe.slug}/edit`);
   }
 
   async function handleSaveRating(e: React.FormEvent) {
@@ -233,13 +412,23 @@ export function RecipeDetailView({
             </button>
           )}
           {isEditor && (
-            <Link
-              href={`/recipes/${recipe.slug}/edit`}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] text-xs font-medium text-[var(--text)] hover:border-[var(--accent)] transition"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-              <span>Edit recipe</span>
-            </Link>
+            <>
+              <button
+                type="button"
+                onClick={openVoicePanel}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium transition cursor-pointer"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span>Speak update</span>
+              </button>
+              <Link
+                href={`/recipes/${recipe.slug}/edit`}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] text-xs font-medium text-[var(--text)] hover:border-[var(--accent)] transition"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Edit recipe</span>
+              </Link>
+            </>
           )}
         </div>
       </div>
@@ -307,14 +496,30 @@ export function RecipeDetailView({
               Notes
             </div>
             {isEditor && (
-              <button
-                type="button"
-                onClick={() => setNoteOpen((p) => !p)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                {noteOpen ? 'Close' : '+ Add note / update recipe'}
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (voiceOpen) {
+                      setVoiceOpen(false);
+                    } else {
+                      openVoicePanel();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+                >
+                  <Mic className="w-3.5 h-3.5" />
+                  {voiceOpen ? 'Close voice' : 'Speak update'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNoteOpen((p) => !p)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {noteOpen ? 'Close' : '+ Add note / update recipe'}
+                </button>
+              </div>
             )}
           </div>
 
@@ -335,10 +540,214 @@ export function RecipeDetailView({
           )}
 
           {noteMsg && (
-            <p className="text-xs font-medium text-[var(--success)]">{noteMsg}</p>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-[var(--success)]">
+              <span>{noteMsg}</span>
+              {previousSnapshot && (
+                <button
+                  type="button"
+                  disabled={undoing}
+                  onClick={handleUndoVoiceSave}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)] cursor-pointer disabled:opacity-50"
+                >
+                  <Undo2 className="w-3 h-3" />
+                  {undoing ? 'Undoing...' : 'Undo'}
+                </button>
+              )}
+            </div>
           )}
           {noteError && (
             <p className="text-xs font-medium text-[var(--danger)]">{noteError}</p>
+          )}
+
+          {isEditor && voiceOpen && (
+            <section
+              ref={voicePanelRef}
+              className="space-y-4 pt-3 border-t border-[var(--border)]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">
+                    Voice Modification
+                  </p>
+                  <p className="text-xs text-[var(--muted)]">
+                    Speak naturally (e.g., “Add half a teaspoon of hing during tempering and
+                    pressure cook 5 minutes with 5-minute NR”). You’ll preview changes before saving.
+                  </p>
+                </div>
+                <VoiceRecorderButton
+                  idleLabel={proposal ? 'Re-record' : 'Record modification'}
+                  processingLabel="Listening & proposing edits..."
+                  stopLabel="Stop & Preview"
+                  processing={voiceProcessing}
+                  disabled={voiceSaving}
+                  onAudioCaptured={handleVoiceAudio}
+                  onError={(msg) => setVoiceError(msg)}
+                />
+              </div>
+
+              {voiceError && (
+                <p className="rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
+                  {voiceError}
+                </p>
+              )}
+
+              {proposal && (() => {
+                const currentIngKeys = new Set(
+                  recipe.ingredients.map((i) =>
+                    `${i.qty ?? ''}|${i.unit}|${i.item}`.toLowerCase().trim()
+                  )
+                );
+                const currentStepKeys = new Set(
+                  recipe.steps.map((s) => s.text.toLowerCase().trim())
+                );
+                return (
+                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 space-y-4">
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
+                        What Gemini heard
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={editedTranscript}
+                        onChange={(e) => setEditedTranscript(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-sm text-[var(--text)]"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-2 text-xs text-[var(--muted)] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={appendVoiceNote}
+                            onChange={(e) => setAppendVoiceNote(e.target.checked)}
+                          />
+                          Append summary note to Notes
+                        </label>
+                        <button
+                          type="button"
+                          disabled={voiceProcessing || !editedTranscript.trim()}
+                          onClick={handleReapplyTranscript}
+                          className="px-3 py-1 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] text-xs font-medium text-[var(--text)] hover:border-[var(--accent)] cursor-pointer disabled:opacity-50"
+                        >
+                          Re-apply edited transcript
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-[var(--accent-soft)]/50 border border-[var(--accent)]/25 px-3.5 py-2.5 text-xs text-[var(--text)]">
+                      <strong className="font-semibold text-[var(--accent-text)]">
+                        Summary:{' '}
+                      </strong>
+                      {proposal.changeSummary}
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                      <div className="space-y-2">
+                        <div className="font-semibold uppercase tracking-wider text-[var(--muted)]">
+                          Updated Ingredients ({proposal.ingredients.length})
+                        </div>
+                        <ul className="space-y-1 max-h-60 overflow-y-auto pr-1">
+                          {proposal.ingredients.map((ing, idx) => {
+                            const key = `${ing.qty ?? ''}|${ing.unit}|${ing.item}`
+                              .toLowerCase()
+                              .trim();
+                            const changed = !currentIngKeys.has(key);
+                            const qtyText = formatQuantity(ing.qty);
+                            return (
+                              <li
+                                key={`${idx}-${ing.item}`}
+                                className={`px-2.5 py-1.5 rounded-lg ${
+                                  changed
+                                    ? 'bg-[var(--accent-soft)]/70 text-[var(--text)] font-medium'
+                                    : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                {(qtyText || ing.unit) && (
+                                  <strong className="mr-1 tabular-nums">
+                                    {[qtyText, ing.unit].filter(Boolean).join(' ')}
+                                  </strong>
+                                )}
+                                {ing.item}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="font-semibold uppercase tracking-wider text-[var(--muted)]">
+                          Updated Steps ({proposal.steps.length})
+                        </div>
+                        <ol className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                          {proposal.steps.map((step, idx) => {
+                            const changed = !currentStepKeys.has(
+                              step.text.toLowerCase().trim()
+                            );
+                            return (
+                              <li
+                                key={idx}
+                                className={`px-2.5 py-1.5 rounded-lg leading-relaxed ${
+                                  changed
+                                    ? 'bg-[var(--accent-soft)]/70 text-[var(--text)]'
+                                    : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                <span className="font-semibold mr-1.5">{idx + 1}.</span>
+                                {parseScaledStepSegments(
+                                  step.text,
+                                  proposal.baseServings || 4,
+                                  proposal.baseServings || 4
+                                ).map((seg, sIdx) =>
+                                  seg.type === 'quantity' ? (
+                                    <strong
+                                      key={sIdx}
+                                      className="font-semibold tabular-nums text-[var(--accent-text)]"
+                                    >
+                                      {seg.value}
+                                    </strong>
+                                  ) : (
+                                    <span key={sIdx}>{seg.value}</span>
+                                  )
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[var(--border)]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProposal(null);
+                          setVoiceError(null);
+                        }}
+                        className="px-3.5 py-1.5 rounded-full border border-[var(--border)] text-xs text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                      >
+                        Discard
+                      </button>
+                      <button
+                        type="button"
+                        disabled={voiceSaving}
+                        onClick={handleFineTuneInEditor}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] text-xs font-medium text-[var(--text)] hover:border-[var(--accent)] cursor-pointer disabled:opacity-50"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        Fine-tune in Editor
+                      </button>
+                      <button
+                        type="button"
+                        disabled={voiceSaving}
+                        onClick={handleSaveProposal}
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        {voiceSaving ? 'Saving...' : 'Save Changes'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </section>
           )}
 
           {isEditor && noteOpen && (
