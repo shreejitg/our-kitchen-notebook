@@ -679,7 +679,7 @@ const VOICE_NEW_RECIPE_SCHEMA = {
 
 export type VoiceInput =
   | { audioBase64: string; mimeType: string }
-  | { transcript: string };
+  | { transcript: string; sourceKind?: 'voice' | 'text' };
 
 /**
  * Listens to a spoken modification (or re-processes an edited transcript) with
@@ -797,7 +797,9 @@ export async function draftNewRecipeFromVoice(
   const inputInstruction =
     'audioBase64' in input
       ? 'Transcribe the attached audio accurately into "transcript", then build a complete structured recipe draft from what the speaker described.'
-      : `Use the edited transcript below (preserve it in "transcript") and build a complete structured recipe draft:\n"${input.transcript}"`;
+      : input.sourceKind === 'text'
+        ? `Parse the raw pasted/typed recipe text below into a complete, well-formatted structured recipe draft (preserve a clean copy of the input in "transcript"):\n"${input.transcript}"`
+        : `Use the edited transcript below (preserve it in "transcript") and build a complete structured recipe draft:\n"${input.transcript}"`;
 
   const prompt = `${SHARED_INSTRUCTIONS}
 ${VOICE_CULINARY_CONTEXT}

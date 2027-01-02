@@ -21,6 +21,7 @@ export async function POST(request: Request) {
     const formData = await request.formData();
     const audio = formData.get('audio');
     const transcriptRaw = formData.get('transcript');
+    const textRaw = formData.get('text');
 
     let voiceInput: VoiceInput;
 
@@ -49,18 +50,27 @@ export async function POST(request: Request) {
         audioBase64: Buffer.from(arrayBuffer).toString('base64'),
         mimeType,
       };
-    } else if (typeof transcriptRaw === 'string' && transcriptRaw.trim().length > 0) {
-      const transcript = transcriptRaw.trim();
-      if (transcript.length < 2 || transcript.length > 4000) {
+    } else if (typeof textRaw === 'string' && textRaw.trim().length > 0) {
+      const text = textRaw.trim();
+      if (text.length < 2 || text.length > 12000) {
         return NextResponse.json(
-          { error: 'Transcript must be between 2 and 4,000 characters.' },
+          { error: 'Recipe text must be between 2 and 12,000 characters.' },
           { status: 400 }
         );
       }
-      voiceInput = { transcript };
+      voiceInput = { transcript: text, sourceKind: 'text' };
+    } else if (typeof transcriptRaw === 'string' && transcriptRaw.trim().length > 0) {
+      const transcript = transcriptRaw.trim();
+      if (transcript.length < 2 || transcript.length > 12000) {
+        return NextResponse.json(
+          { error: 'Transcript must be between 2 and 12,000 characters.' },
+          { status: 400 }
+        );
+      }
+      voiceInput = { transcript, sourceKind: 'voice' };
     } else {
       return NextResponse.json(
-        { error: 'Provide either an audio recording or a transcript.' },
+        { error: 'Provide an audio recording, raw recipe text, or a transcript.' },
         { status: 400 }
       );
     }

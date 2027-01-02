@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, Mic, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeft, Loader2, Mic, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import type { NutritionProfile, Recipe, SourceType } from '@/types/recipe';
 import {
   VOICE_EDIT_DRAFT_STORAGE_PREFIX,
@@ -49,8 +49,10 @@ export function RecipeEditorForm({ mode, initialRecipe }: RecipeEditorFormProps)
     initialRecipe?.nutrition_profile
   );
 
-  // Voice dictation (create mode) & voice draft hydration (edit mode)
+  // Voice dictation & raw text formatting (create mode) + voice draft hydration (edit mode)
   const [voiceProcessing, setVoiceProcessing] = useState(false);
+  const [textProcessing, setTextProcessing] = useState(false);
+  const [rawRecipeText, setRawRecipeText] = useState('');
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
   const [voiceTranscript, setVoiceTranscript] = useState('');
@@ -141,7 +143,7 @@ export function RecipeEditorForm({ mode, initialRecipe }: RecipeEditorFormProps)
     setVoiceDraftBanner(null);
   }
 
-  function applyVoiceNewDraft(draft: VoiceNewRecipeDraft) {
+  function applyVoiceNewDraft(draft: VoiceNewRecipeDraft, source: 'voice' | 'text') {
     if (draft.title) setTitle(draft.title);
     if (draft.region) setRegion(draft.region);
     if (draft.flavor_profile) setFlavorProfile(draft.flavor_profile);
@@ -163,14 +165,21 @@ export function RecipeEditorForm({ mode, initialRecipe }: RecipeEditorFormProps)
     if (Array.isArray(draft.steps) && draft.steps.length > 0) {
       setSteps(draft.steps.map((s) => ({ text: s.text || '' })));
     }
-    setVoiceTranscript(draft.transcript || '');
-    setVoiceMsg(
-      'Form filled from your recording — review or tweak any field below and click Create recipe.'
-    );
+    if (source === 'voice') {
+      setVoiceTranscript(draft.transcript || '');
+      setVoiceMsg(
+        'Form filled from your recording — review or tweak any field below and click Create recipe.'
+      );
+    } else {
+      setVoiceMsg(
+        'Form formatted from your notes — review or tweak any field below and click Create recipe.'
+      );
+    }
   }
 
-  async function requestVoiceDraft(formData: FormData) {
-    setVoiceProcessing(true);
+  async function requestVoiceDraft(formData: FormData, source: 'voice' | 'text') {
+    if (source === 'voice') setVoiceProcessing(true);
+    else setTextProcessing(true);
     setVoiceError(null);
     setVoiceMsg(null);
     try {
@@ -180,14 +189,20 @@ export function RecipeEditorForm({ mode, initialRecipe }: RecipeEditorFormProps)
       });
       const data = await res.json();
       if (!res.ok) {
-        setVoiceError(data.error || 'Could not process voice dictation.');
+        setVoiceError(
+          data.error ||
+            (source === 'voice'
+              ? 'Could not process voice dictation.'
+              : 'Could not format recipe notes.')
+        );
       } else {
-        applyVoiceNewDraft(data.draft as VoiceNewRecipeDraft);
+        applyVoiceNewDraft(data.draft as VoiceNewRecipeDraft, source);
       }
     } catch (err) {
       setVoiceError(err instanceof Error ? err.message : 'Network error.');
     } finally {
-      setVoiceProcessing(false);
+      if (source === 'voice') setVoiceProcessing(false);
+      else setTextProcessing(false);
     }
   }
 
@@ -201,14 +216,21 @@ export function RecipeEditorForm({ mode, initialRecipe }: RecipeEditorFormProps)
           ? 'wav'
           : 'webm';
     formData.append('audio', blob, `new-recipe.${ext}`);
-    await requestVoiceDraft(formData);
+    await requestVoiceDraft(formData, 'voice');
   }
 
   async function handleRefillFromTranscript() {
     if (!voiceTranscript.trim()) return;
     const formData = new FormData();
     formData.append('transcript', voiceTranscript.trim());
-    await requestVoiceDraft(formData);
+    await requestVoiceDraft(formData, 'voice');
+  }
+
+  async function handleFormatRawText() {
+    if (!rawRecipeText.trim()) return;
+    const formData = new FormData();
+    formData.append('text', rawRecipeText.trim());
+    await requestVoiceDraft(formData, 'text');
   }
 
   function updateIngredient(idx: number, field: keyof IngredientDraft, value: string) {
@@ -369,65 +391,132 @@ export function RecipeEditorForm({ mode, initialRecipe }: RecipeEditorFormProps)
         </section>
       )}
 
-      {mode === 'create' && (
-        <section className="rounded-3xl border border-[var(--accent)]/30 bg-[var(--surface-subtle)] p-6 space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="space-y-1 max-w-xl">
+      {mode === 'create' && (() => {
+        const aiBusy = voiceProcessing || textProcessing;
+        return (
+          <section className="rounded-3xl border border-[var(--accent)]/30 bg-[var(--surface-subtle)] p-6 space-y-5">
+            <div className="space-y-1">
               <h2 className="font-editorial text-2xl text-[var(--text)] inline-flex items-center gap-2">
-                <Mic className="w-5 h-5 text-[var(--accent)]" />
-                Dictate Recipe by Voice
+                <Sparkles className="w-5 h-5 text-[var(--accent)]" />
+                Quick Fill with Gemini
               </h2>
               <p className="text-xs sm:text-sm text-[var(--muted)] leading-relaxed">
-                Speak naturally — name the dish, servings, ingredients, and steps. Gemini
-                will fill out the entire form below so you can quickly review or tweak any box.
+                Skip typing into every box — dictate your recipe or paste raw notes, and
+                Gemini will populate the full form below.
               </p>
             </div>
-            <VoiceRecorderButton
-              idleLabel="Dictate recipe"
-              processingLabel="Transcribing & filling form..."
-              stopLabel="Stop & Fill Form"
-              processing={voiceProcessing}
-              variant="primary"
-              onAudioCaptured={handleVoiceDraftAudio}
-              onError={(msg) => setVoiceError(msg)}
-            />
-          </div>
 
-          {voiceError && (
-            <div className="rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger)]">
-              {voiceError}
-            </div>
-          )}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Pane 1: Speak a Recipe */}
+              <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 flex flex-col justify-between gap-4">
+                <div className="space-y-2">
+                  <h3 className="text-sm font-semibold text-[var(--text)] inline-flex items-center gap-2">
+                    <Mic className="w-4 h-4 text-[var(--accent)]" />
+                    Speak a Recipe
+                  </h3>
+                  <p className="text-xs text-[var(--muted)] leading-relaxed">
+                    Talk through the dish, servings, ingredients, and steps out loud —
+                    great while cooking.
+                  </p>
+                </div>
 
-          {voiceMsg && (
-            <p className="text-xs font-medium text-[var(--success)]">{voiceMsg}</p>
-          )}
+                <div className="space-y-3">
+                  <VoiceRecorderButton
+                    idleLabel="Start dictating"
+                    processingLabel="Listening & filling form..."
+                    stopLabel="Stop & Fill Form"
+                    processing={voiceProcessing}
+                    disabled={textProcessing}
+                    variant="primary"
+                    onAudioCaptured={handleVoiceDraftAudio}
+                    onError={(msg) => setVoiceError(msg)}
+                  />
 
-          {voiceTranscript && (
-            <div className="space-y-2 pt-3 border-t border-[var(--border)]">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-                What Gemini heard
-              </label>
-              <textarea
-                rows={3}
-                value={voiceTranscript}
-                onChange={(e) => setVoiceTranscript(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm text-[var(--text)]"
-              />
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  disabled={voiceProcessing || !voiceTranscript.trim()}
-                  onClick={handleRefillFromTranscript}
-                  className="px-3.5 py-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] text-xs font-medium text-[var(--text)] hover:border-[var(--accent)] cursor-pointer disabled:opacity-50"
-                >
-                  Re-fill from edited transcript
-                </button>
+                  {voiceTranscript && (
+                    <div className="space-y-2 pt-3 border-t border-[var(--border)]">
+                      <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                        What Gemini heard
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={voiceTranscript}
+                        onChange={(e) => setVoiceTranscript(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-xs text-[var(--text)]"
+                      />
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={aiBusy || !voiceTranscript.trim()}
+                          onClick={handleRefillFromTranscript}
+                          className="px-3 py-1 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] text-xs font-medium text-[var(--text)] hover:border-[var(--accent)] cursor-pointer disabled:opacity-50"
+                        >
+                          Re-fill from transcript
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Pane 2: Format Raw Notes */}
+              <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 flex flex-col gap-3">
+                <div className="space-y-1">
+                  <h3 className="text-sm font-semibold text-[var(--text)] inline-flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[var(--accent)]" />
+                    Format Raw Notes
+                  </h3>
+                  <p className="text-xs text-[var(--muted)] leading-relaxed">
+                    Paste rough notes, a message, or a full recipe blob — Gemini turns it
+                    into clean ingredients and scaled steps.
+                  </p>
+                </div>
+
+                <textarea
+                  rows={4}
+                  value={rawRecipeText}
+                  onChange={(e) => setRawRecipeText(e.target.value)}
+                  disabled={textProcessing}
+                  placeholder={
+                    "e.g., Amma's quick paneer bhurji for 3-4 servings. Heat 1 tbsp ghee, add jeera, 1 chopped onion, 1 tbsp ginger-garlic paste, 2 tomatoes, 1/2 tsp turmeric, 1/2 tsp red chili powder, crumble 200g paneer, finish with cilantro..."
+                  }
+                  className="w-full flex-1 px-3 py-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-xs sm:text-sm text-[var(--text)] placeholder:text-[var(--muted)]/70 disabled:opacity-60"
+                />
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={aiBusy || !rawRecipeText.trim()}
+                    onClick={handleFormatRawText}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium transition cursor-pointer disabled:opacity-50"
+                  >
+                    {textProcessing ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Formatting...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Format with Gemini</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
-          )}
-        </section>
-      )}
+
+            {voiceError && (
+              <div className="rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger)]">
+                {voiceError}
+              </div>
+            )}
+
+            {voiceMsg && (
+              <p className="text-xs font-medium text-[var(--success)]">{voiceMsg}</p>
+            )}
+          </section>
+        );
+      })()}
 
       {/* Metadata */}
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6 space-y-5">
