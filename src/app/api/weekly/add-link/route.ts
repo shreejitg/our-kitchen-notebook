@@ -12,6 +12,9 @@ export const maxDuration = 60;
 const AddLinkSchema = z.object({
   url: z.string().trim().url('Please enter a valid http(s) recipe URL'),
   title: z.string().trim().max(200).optional(),
+  source_label: z.string().trim().max(160).optional(),
+  region: z.string().trim().max(120).optional(),
+  flavor_profile: z.string().trim().max(500).optional(),
   notes: z.string().trim().max(2000).optional().default(''),
   target_servings: z.coerce.number().int().min(1).max(24).optional().default(4),
   appeal_reason: z.string().trim().max(400).optional(),
@@ -50,7 +53,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const { url, notes, target_servings, appeal_reason, whats_new } = parsed.data;
+    const { url, notes, target_servings, appeal_reason, whats_new, source_label, region, flavor_profile } =
+      parsed.data;
     const protocol = new URL(url).protocol;
     if (protocol !== 'http:' && protocol !== 'https:') {
       return NextResponse.json({ error: 'Only http(s) URLs are allowed.' }, { status: 400 });
@@ -58,10 +62,12 @@ export async function POST(request: Request) {
 
     const title = parsed.data.title?.trim() || deriveTitleFromUrl(url);
     const sourceType = detectSourceType(url, null);
+    const resolvedSourceLabel =
+      source_label?.trim() || (sourceType === 'video' ? 'Video' : 'Recipe');
     const extracted = await extractStructuredRecipe({
       title,
       sourceUrl: url,
-      sourceLabel: sourceType === 'video' ? 'Video' : 'Recipe',
+      sourceLabel: resolvedSourceLabel,
       sourceType,
       docNotes: notes,
     });
@@ -73,11 +79,11 @@ export async function POST(request: Request) {
         slug,
         title,
         source_url: url,
-        source_label: sourceType === 'video' ? 'Video' : 'Recipe',
+        source_label: resolvedSourceLabel,
         source_type: sourceType,
         status: 'planned', // Private to editors until rated!
-        flavor_profile: '',
-        region: '',
+        flavor_profile: flavor_profile?.trim() || '',
+        region: region?.trim() || '',
         why_to_try: '',
         base_servings: extracted.baseServings,
         prep_time: extracted.prepTime,

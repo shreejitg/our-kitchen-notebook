@@ -11,6 +11,9 @@ export interface ExtractedJsonLdRecipe {
   ingredients: string[];
   instructions: string[];
   instructionSections: InstructionSection[];
+  ratingValue: number | null;
+  ratingCount: number | null;
+  author?: string;
 }
 
 /**
@@ -42,6 +45,58 @@ export function parseServingsFromYield(raw: unknown): number | null {
   if (!match) return null;
   const n = Number(match[1]);
   return Number.isInteger(n) && n > 0 && n <= 100 ? n : null;
+}
+
+function parseAggregateRating(raw: unknown): {
+  ratingValue: number | null;
+  ratingCount: number | null;
+} {
+  if (!raw || typeof raw !== 'object') {
+    return { ratingValue: null, ratingCount: null };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawVal = Number(obj.ratingValue);
+  const ratingValue =
+    Number.isFinite(rawVal) && rawVal > 0 && rawVal <= 5
+      ? Math.round(rawVal * 100) / 100
+      : null;
+
+  const rawRatingCount = Number(obj.ratingCount);
+  const rawReviewCount = Number(obj.reviewCount);
+  let ratingCount: number | null = null;
+  if (Number.isInteger(rawRatingCount) && rawRatingCount > 0) {
+    ratingCount = rawRatingCount;
+  } else if (Number.isFinite(rawRatingCount) && rawRatingCount >= 1) {
+    ratingCount = Math.round(rawRatingCount);
+  } else if (Number.isInteger(rawReviewCount) && rawReviewCount > 0) {
+    ratingCount = rawReviewCount;
+  } else if (Number.isFinite(rawReviewCount) && rawReviewCount >= 1) {
+    ratingCount = Math.round(rawReviewCount);
+  }
+
+  return { ratingValue, ratingCount };
+}
+
+function parseAuthorName(raw: unknown): string | undefined {
+  if (typeof raw === 'string') {
+    const cleaned = decodeBasicEntities(raw);
+    return cleaned || undefined;
+  }
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      const parsed = parseAuthorName(entry);
+      if (parsed) return parsed;
+    }
+    return undefined;
+  }
+  if (raw && typeof raw === 'object') {
+    const name = (raw as Record<string, unknown>).name;
+    if (typeof name === 'string') {
+      const cleaned = decodeBasicEntities(name);
+      return cleaned || undefined;
+    }
+  }
+  return undefined;
 }
 
 function decodeBasicEntities(text: string): string {
@@ -225,6 +280,8 @@ export function extractJsonLdRecipeFromHtml(html: string): ExtractedJsonLdRecipe
 
       const instructionSections = extractInstructionSections(recipe.recipeInstructions);
       const instructions = instructionSections.flatMap((s) => s.steps);
+      const { ratingValue, ratingCount } = parseAggregateRating(recipe.aggregateRating);
+      const author = parseAuthorName(recipe.author);
 
       return {
         name: typeof recipe.name === 'string' ? decodeBasicEntities(recipe.name) : undefined,
@@ -234,6 +291,9 @@ export function extractJsonLdRecipeFromHtml(html: string): ExtractedJsonLdRecipe
         ingredients,
         instructions,
         instructionSections,
+        ratingValue,
+        ratingCount,
+        ...(author ? { author } : {}),
       };
     } catch {
       // Ignore malformed JSON-LD blocks and continue scanning
@@ -257,7 +317,10 @@ export function stripHtmlToReadableText(html: string, maxChars = 18000): string 
   return cleaned.slice(0, maxChars);
 }
 
-export async function fetchPageHtml(url: string, timeoutMs = 10000): Promise<string | null> {
+export async function fetchPageWithFinalUrl(
+  url: string,
+  timeoutMs = 10000
+): Promise<{ html: string; finalUrl: string } | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -266,17 +329,33 @@ export async function fetchPageHtml(url: string, timeoutMs = 10000): Promise<str
       signal: controller.signal,
       headers: {
         'User-Agent':
-          'Mozilla/5.0 (compatible; OurKitchenNotebook/1.0; +https://github.com/recipe-website)',
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
         Accept: 'text/html,application/xhtml+xml',
       },
       redirect: 'follow',
     });
 
     if (!response.ok) return null;
-    return await response.text();
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (
+      contentType &&
+      !contentType.includes('text/html') &&
+      !contentType.includes('application/xhtml+xml') &&
+      !contentType.includes('xml')
+    ) {
+      return null;
+    }
+
+    const html = await response.text();
+    return { html, finalUrl: response.url || url };
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function fetchPageHtml(url: string, timeoutMs = 10000): Promise<string | null> {
+  const result = await fetchPageWithFinalUrl(url, timeoutMs);
+  return result?.html ?? null;
 }

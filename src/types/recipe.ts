@@ -333,6 +333,9 @@ export interface CravingIdea {
   title: string;
   source_url: string;
   source_type: SourceType;
+  source_domain?: string;
+  rating_value?: number | null;
+  rating_count?: number | null;
   region: string;
   flavor_profile: string;
   why_to_try: string;

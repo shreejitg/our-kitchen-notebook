@@ -94,4 +94,49 @@ describe('jsonld extractor', () => {
     expect(parseServingsFromYield('Makes 6 bowls')).toBe(6);
     expect(parseServingsFromYield('Unknown')).toBeNull();
   });
+
+  it('extracts aggregateRating with reviewCount fallback and handles missing ratings cleanly', () => {
+    const withRatingCount = extractJsonLdRecipeFromHtml(`
+      <script type="application/ld+json">
+        {
+          "@type": "Recipe",
+          "name": "Cabbage Poriyal",
+          "author": { "@type": "Person", "name": "Swasthi" },
+          "recipeIngredient": ["1 cabbage", "2 tbsp coconut", "1 tsp mustard seeds"],
+          "recipeInstructions": ["Temper mustard.", "Cook cabbage."],
+          "aggregateRating": { "@type": "AggregateRating", "ratingValue": "4.9", "ratingCount": "142", "reviewCount": "18" }
+        }
+      </script>
+    `);
+    expect(withRatingCount?.ratingValue).toBe(4.9);
+    expect(withRatingCount?.ratingCount).toBe(142);
+    expect(withRatingCount?.author).toBe('Swasthi');
+
+    const withReviewFallback = extractJsonLdRecipeFromHtml(`
+      <script type="application/ld+json">
+        {
+          "@type": "Recipe",
+          "name": "Beans Thoran",
+          "recipeIngredient": ["beans", "coconut", "salt"],
+          "recipeInstructions": ["Steam beans.", "Add coconut."],
+          "aggregateRating": { "@type": "AggregateRating", "ratingValue": 4.75, "reviewCount": 27 }
+        }
+      </script>
+    `);
+    expect(withReviewFallback?.ratingValue).toBe(4.75);
+    expect(withReviewFallback?.ratingCount).toBe(27);
+
+    const withoutRating = extractJsonLdRecipeFromHtml(`
+      <script type="application/ld+json">
+        {
+          "@type": "Recipe",
+          "name": "Plain Dal",
+          "recipeIngredient": ["dal", "water", "salt"],
+          "recipeInstructions": ["Boil dal.", "Add salt."]
+        }
+      </script>
+    `);
+    expect(withoutRating?.ratingValue).toBeNull();
+    expect(withoutRating?.ratingCount).toBeNull();
+  });
 });

@@ -98,6 +98,7 @@ export function WeeklyPlanClient({
   const [cookbookQuery, setCookbookQuery] = useState('');
   const [cravingQuery, setCravingQuery] = useState('');
   const [searchingIdeas, setSearchingIdeas] = useState(false);
+  const [hasSearchedIdeas, setHasSearchedIdeas] = useState(false);
   const [ideas, setIdeas] = useState<CravingIdea[]>([]);
 
   // Inline Quick Rating state
@@ -294,6 +295,7 @@ export function WeeklyPlanClient({
         setError(data.error || 'Could not search ideas.');
       } else {
         setIdeas((data.ideas || []) as CravingIdea[]);
+        setHasSearchedIdeas(true);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Network error.');
@@ -305,6 +307,15 @@ export function WeeklyPlanClient({
   async function handleAddIdea(idea: CravingIdea) {
     setBusyId(idea.source_url);
     setError(null);
+    const ratingSuffix =
+      idea.rating_value !== null && idea.rating_value !== undefined
+        ? idea.rating_count
+          ? ` · ${idea.rating_value.toFixed(1)}★ (${idea.rating_count})`
+          : ` · ${idea.rating_value.toFixed(1)}★`
+        : '';
+    const sourceLabel = idea.source_domain
+      ? `${idea.source_domain}${ratingSuffix}`
+      : undefined;
     try {
       const res = await fetch('/api/weekly/add-link', {
         method: 'POST',
@@ -312,6 +323,9 @@ export function WeeklyPlanClient({
         body: JSON.stringify({
           url: idea.source_url,
           title: idea.title,
+          source_label: sourceLabel,
+          region: idea.region,
+          flavor_profile: idea.flavor_profile,
           target_servings: 4,
           appeal_reason: idea.appeal_reason,
           whats_new: idea.whats_new,
@@ -1095,6 +1109,13 @@ export function WeeklyPlanClient({
               </button>
             </form>
 
+            {hasSearchedIdeas && !searchingIdeas && ideas.length === 0 && (
+              <p className="text-xs text-[var(--muted)] rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg)] px-4 py-4">
+                No verified recipes found for that phrasing — try a specific dish or ingredient
+                like &ldquo;cabbage poriyal&rdquo; or &ldquo;paneer kurma&rdquo;.
+              </p>
+            )}
+
             {ideas.length > 0 && (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {ideas.map((idea) => (
@@ -1106,7 +1127,18 @@ export function WeeklyPlanClient({
                       <h4 className="font-editorial text-lg text-[var(--text)] leading-snug">
                         {idea.title}
                       </h4>
-                      <p className="text-xs text-[var(--muted)]">{idea.region}</p>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                        <span>{idea.region}</span>
+                        {idea.rating_value !== null && idea.rating_value !== undefined && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--accent-soft)]/70 text-[var(--accent-text)] font-medium">
+                            <Star className="w-3 h-3 fill-current" />
+                            <span>
+                              {idea.rating_value.toFixed(1)}
+                              {idea.rating_count ? ` (${idea.rating_count} ratings)` : ''}
+                            </span>
+                          </span>
+                        )}
+                      </div>
                       <div className="flex flex-wrap gap-1">
                         {idea.nutrition_highlights.map((h) => (
                           <span
@@ -1128,15 +1160,17 @@ export function WeeklyPlanClient({
                         href={idea.source_url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-xs text-[var(--muted)] hover:text-[var(--accent)] inline-flex items-center gap-1"
+                        className="text-xs text-[var(--muted)] hover:text-[var(--accent)] inline-flex items-center gap-1 truncate max-w-[65%]"
+                        title={idea.source_url}
                       >
-                        Source <ArrowUpRight className="w-3 h-3" />
+                        <span className="truncate">{idea.source_domain || 'Source'}</span>
+                        <ArrowUpRight className="w-3 h-3 shrink-0" />
                       </a>
                       <button
                         type="button"
                         disabled={busyId === idea.source_url}
                         onClick={() => handleAddIdea(idea)}
-                        className="px-3 py-1.5 rounded-full bg-[var(--accent)] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+                        className="px-3 py-1.5 rounded-full bg-[var(--accent)] text-white text-xs font-medium cursor-pointer disabled:opacity-50 shrink-0"
                       >
                         {busyId === idea.source_url ? 'Adding...' : '+ Pick'}
                       </button>
