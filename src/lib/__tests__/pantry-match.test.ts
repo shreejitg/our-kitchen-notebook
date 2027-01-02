@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildSundayCartPlainText,
+  formatPantryDisplayName,
+  mapGroceryCategoryToPantryCategory,
   matchIngredientToPantryDeterministic,
 } from '../weekly/groceries';
 import type { PantryItem } from '@/types/recipe';
@@ -58,5 +60,21 @@ describe('pantry matcher and cart formatter', () => {
     expect(text).toContain('Store: Narmada Indian Store');
     expect(text).toContain('- 2 cups baby spinach');
     expect(text).toContain('5 in-stock pantry items were automatically skipped');
+  });
+
+  it('maps grocery aisle categories to canonical pantry categories', () => {
+    expect(mapGroceryCategoryToPantryCategory('Produce')).toBe('Produce Staples');
+    expect(mapGroceryCategoryToPantryCategory('  lentils & grains ')).toBe('Grains & Lentils');
+    expect(mapGroceryCategoryToPantryCategory('Spices & Masalas')).toBe('Spices & Masalas');
+    expect(mapGroceryCategoryToPantryCategory('Pantry & Canned')).toBe('Pantry & Oils');
+    expect(mapGroceryCategoryToPantryCategory('Dairy & Eggs')).toBe('Other');
+    expect(mapGroceryCategoryToPantryCategory('Frozen')).toBe('Other');
+    expect(mapGroceryCategoryToPantryCategory('Other')).toBe('Other');
+  });
+
+  it('formats raw grocery names cleanly for pantry display', () => {
+    expect(formatPantryDisplayName('fresh lemon juice')).toBe('Fresh Lemon Juice');
+    expect(formatPantryDisplayName('  baby   SPINACH  ')).toBe('Baby Spinach');
+    expect(formatPantryDisplayName('cilantro')).toBe('Cilantro');
   });
 });

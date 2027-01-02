@@ -8,11 +8,12 @@ import {
   ChevronUp,
   Copy,
   Mail,
+  PackageCheck,
   Plus,
   RefreshCw,
   ShoppingBag,
 } from 'lucide-react';
-import type { GroceryList, WeeklyPlan } from '@/types/recipe';
+import type { GroceryItem, GroceryList, WeeklyPlan } from '@/types/recipe';
 import { formatReadableWeek } from '@/lib/weekly/week-utils';
 
 interface GroceriesClientProps {
@@ -27,7 +28,7 @@ export function GroceriesClient({
   initialGroceryList,
 }: GroceriesClientProps) {
   const [list, setList] = useState<GroceryList | null>(initialGroceryList);
-  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [busyItemKey, setBusyItemKey] = useState<string | null>(null);
   const [skippedOpen, setSkippedOpen] = useState(false);
   const [running, setRunning] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
@@ -36,7 +37,7 @@ export function GroceriesClient({
   const [error, setError] = useState<string | null>(null);
 
   const grouped = useMemo(() => {
-    const map = new Map<string, Array<{ name: string; qty_display: string; from_recipes: string[] }>>();
+    const map = new Map<string, GroceryItem[]>();
     for (const item of list?.items ?? []) {
       const cat = item.category || 'Other';
       if (!map.has(cat)) map.set(cat, []);
@@ -131,13 +132,40 @@ export function GroceriesClient({
     }
   }
 
-  function toggleItem(key: string) {
-    setChecked((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  async function markItemInPantry(item: GroceryItem, key: string) {
+    if (!list) return;
+    setBusyItemKey(key);
+    setError(null);
+    setToast(null);
+    try {
+      const res = await fetch('/api/weekly/mark-ordered', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          grocery_list_id: list.id,
+          mark_in_pantry: {
+            name: item.name,
+            qty_display: item.qty_display,
+            category: item.category,
+            from_recipes: item.from_recipes,
+            pantry_item_id: item.pantry_item_id ?? null,
+          },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'Could not mark item as in pantry.');
+      } else {
+        setList(data.groceryList as GroceryList);
+        setToast(
+          `Marked "${data.pantryItem?.name || item.name}" as In Pantry and removed from this week's cart.`
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Network error.');
+    } finally {
+      setBusyItemKey(null);
+    }
   }
 
   return (
@@ -252,51 +280,71 @@ export function GroceriesClient({
           </div>
 
           {/* Aisle-Grouped Items */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {grouped.map(([category, catItems]) => (
-              <section
-                key={category}
-                className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3"
-              >
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">
-                  {category}
-                </h2>
-                <ul className="space-y-2">
-                  {catItems.map((item) => {
-                    const key = `${category}-${item.name}`;
-                    const done = checked.has(key);
-                    return (
-                      <li key={key}>
-                        <button
-                          type="button"
-                          onClick={() => toggleItem(key)}
-                          className={`w-full text-left flex items-start gap-2.5 p-2 rounded-xl transition cursor-pointer ${
-                            done ? 'opacity-50 line-through' : 'hover:bg-[var(--surface-subtle)]'
-                          }`}
-                        >
-                          <span
-                            className={`mt-0.5 w-4 h-4 rounded border shrink-0 inline-flex items-center justify-center ${
-                              done
-                                ? 'bg-[var(--success)] border-[var(--success)] text-white'
-                                : 'border-[var(--border-strong)]'
-                            }`}
+          {list.items.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-8 text-center text-sm text-[var(--muted)]">
+              Everything needed for this week’s meals is already in your Pantry! Expand{' '}
+              <strong className="text-[var(--text)]">Skipped — Already in Pantry</strong>{' '}
+              below if you need to add anything back.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <p className="text-xs text-[var(--muted)]">
+                Already have an item? Click{' '}
+                <strong className="text-[var(--text)]">In Pantry</strong> to mark it in stock
+                and remove it from this week’s cart (your recipes stay unchanged).
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                {grouped.map(([category, catItems]) => (
+                  <section
+                    key={category}
+                    className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3"
+                  >
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">
+                      {category}
+                    </h2>
+                    <ul className="divide-y divide-[var(--border)]/60">
+                      {catItems.map((item, idx) => {
+                        const key = `${category}-${item.name}-${idx}`;
+                        const isBusy = busyItemKey === key;
+                        return (
+                          <li
+                            key={key}
+                            className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
                           >
-                            {done && <Check className="w-3 h-3" />}
-                          </span>
-                          <span className="text-sm text-[var(--text)]">
-                            {item.qty_display && (
-                              <strong className="font-semibold mr-1">{item.qty_display}</strong>
-                            )}
-                            {item.name}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            ))}
-          </div>
+                            <div className="min-w-0">
+                              <div className="text-sm text-[var(--text)]">
+                                {item.qty_display && (
+                                  <strong className="font-semibold mr-1">
+                                    {item.qty_display}
+                                  </strong>
+                                )}
+                                {item.name}
+                              </div>
+                              {item.from_recipes.length > 0 && (
+                                <p className="text-[11px] text-[var(--muted)] truncate">
+                                  For: {item.from_recipes.join(', ')}
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => markItemInPantry(item, key)}
+                              title="Mark in stock in Pantry and remove from this week's cart"
+                              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] hover:border-[var(--accent)] hover:text-[var(--accent-text)] text-xs font-medium text-[var(--text)] transition cursor-pointer disabled:opacity-50"
+                            >
+                              <PackageCheck className="w-3.5 h-3.5" />
+                              {isBusy ? 'Saving...' : 'In Pantry'}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Skipped Pantry Items with 1-Tap Override */}
           {list.skipped_pantry_items.length > 0 && (

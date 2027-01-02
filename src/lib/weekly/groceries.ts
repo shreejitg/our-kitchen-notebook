@@ -53,6 +53,32 @@ export function matchIngredientToPantryDeterministic(
   return null;
 }
 
+export function mapGroceryCategoryToPantryCategory(groceryCategory: string): string {
+  switch (groceryCategory.trim().toLowerCase()) {
+    case 'produce':
+      return 'Produce Staples';
+    case 'lentils & grains':
+      return 'Grains & Lentils';
+    case 'spices & masalas':
+      return 'Spices & Masalas';
+    case 'pantry & canned':
+      return 'Pantry & Oils';
+    default:
+      return 'Other';
+  }
+}
+
+export function formatPantryDisplayName(rawName: string): string {
+  return rawName
+    .trim()
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .map((word) =>
+      word.length === 0 ? '' : word[0].toUpperCase() + word.slice(1).toLowerCase()
+    )
+    .join(' ');
+}
+
 const GROCERY_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
   properties: {
