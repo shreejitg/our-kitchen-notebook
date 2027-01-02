@@ -7,6 +7,7 @@ import type {
 } from '@/types/recipe';
 import { getGeminiModel } from '@/lib/supabase/config';
 import { addDaysIso, getTodayDateEt } from './week-utils';
+import { getEmailRecipients } from './editors';
 
 const TRACKED_INGREDIENT_KEYWORDS = [
   'tofu',
@@ -224,7 +225,12 @@ export async function refreshTasteProfile(supabase: SupabaseClient): Promise<Tas
         return `- Skipped ${sr.recipes?.title || 'Recipe'} (${sr.decided_at?.slice(0, 10) || ''}) — reason: "${sr.rejection_reason || 'not specified'}"`;
       });
 
-      const prompt = `Summarize this household's current taste profile (prioritizing Mounica's ratings: mmaddela1005@gmail.com, and weighting the last 60 days more heavily because pregnancy cravings shift across trimesters). Keep it to 2–4 concise, practical sentences.
+      const recipients = await getEmailRecipients(supabase);
+      const partnerDesc = recipients.partnerEmail
+        ? `${recipients.partnerName}'s ratings (${recipients.partnerEmail})`
+        : "the household's ratings";
+
+      const prompt = `Summarize this household's current taste profile (prioritizing ${partnerDesc}, and weighting the last 60 days more heavily because pregnancy cravings shift across trimesters). Keep it to 2–4 concise, practical sentences.
 
 Dietary guardrails: ${profile.dietary_rules}
 Previous summary: ${profile.learned_summary}

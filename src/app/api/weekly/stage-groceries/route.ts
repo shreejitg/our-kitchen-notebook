@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireMutationAuth } from '@/lib/auth/guard';
 import { getOrCreateWeeklyPlan } from '@/lib/weekly/recommendations';
 import { consolidateWeeklyGroceries } from '@/lib/weekly/groceries';
+import { getEmailRecipients } from '@/lib/weekly/editors';
 import { buildSundayCartEmail, sendEmail } from '@/lib/email/mailer';
 import { getPlanningWeekStart } from '@/lib/weekly/week-utils';
 
@@ -35,9 +36,9 @@ export async function POST(request: Request) {
     };
 
     if (body.sendEmail !== false && groceryList.items.length > 0) {
+      const recipients = await getEmailRecipients(auth.supabase);
       const appUrl =
         process.env.NEXT_PUBLIC_APP_URL || 'https://our-kitchen-notebook.vercel.app';
-      const to = process.env.OWNER_EMAIL || 'sherryssj5@gmail.com';
 
       const email = buildSundayCartEmail({
         weekStart,
@@ -50,7 +51,7 @@ export async function POST(request: Request) {
       });
 
       emailResult = await sendEmail({
-        to,
+        to: recipients.sundayCartTo,
         subject: email.subject,
         text: email.text,
         html: email.html,

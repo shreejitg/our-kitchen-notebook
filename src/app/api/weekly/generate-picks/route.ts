@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireMutationAuth } from '@/lib/auth/guard';
 import { generateWeeklyPicks } from '@/lib/weekly/recommendations';
 import { getTasteProfile } from '@/lib/weekly/taste-engine';
+import { getEmailRecipients } from '@/lib/weekly/editors';
 import { buildFridayPicksEmail, sendEmail } from '@/lib/email/mailer';
 import { getPlanningWeekStart } from '@/lib/weekly/week-utils';
 
@@ -38,22 +39,24 @@ export async function POST(request: Request) {
     );
 
     if (shouldSendEmail && picksToEmail.length > 0) {
-      const profile = await getTasteProfile(auth.supabase);
+      const [profile, recipients] = await Promise.all([
+        getTasteProfile(auth.supabase),
+        getEmailRecipients(auth.supabase),
+      ]);
       const appUrl =
         process.env.NEXT_PUBLIC_APP_URL || 'https://our-kitchen-notebook.vercel.app';
-      const to = process.env.MOUNICA_EMAIL || 'mmaddela1005@gmail.com';
-      const cc = process.env.OWNER_EMAIL || 'sherryssj5@gmail.com';
 
       const email = buildFridayPicksEmail({
         weekStart,
         appUrl,
         picks: picksToEmail,
         tasteSummary: profile.learned_summary,
+        recipientName: recipients.partnerName,
       });
 
       emailResult = await sendEmail({
-        to,
-        cc: cc !== to ? cc : undefined,
+        to: recipients.fridayTo,
+        cc: recipients.fridayCc,
         subject: email.subject,
         text: email.text,
         html: email.html,

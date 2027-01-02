@@ -11,8 +11,8 @@ export function isEmailConfigured(): boolean {
 }
 
 export async function sendEmail(params: {
-  to: string;
-  cc?: string;
+  to: string | string[];
+  cc?: string | string[];
   subject: string;
   text: string;
   html: string;
@@ -24,6 +24,20 @@ export async function sendEmail(params: {
     };
   }
 
+  const toList = Array.isArray(params.to) ? params.to.filter(Boolean) : [params.to].filter(Boolean);
+  if (toList.length === 0) {
+    return {
+      sent: false,
+      reason: 'No email recipient configured in allowed_editors.',
+    };
+  }
+
+  const ccList = params.cc
+    ? Array.isArray(params.cc)
+      ? params.cc.filter(Boolean)
+      : [params.cc].filter(Boolean)
+    : [];
+
   const user = process.env.GMAIL_USER!.trim();
   const pass = process.env.GMAIL_APP_PASSWORD!.trim().replace(/\s+/g, '');
 
@@ -34,8 +48,8 @@ export async function sendEmail(params: {
 
   const info = await transporter.sendMail({
     from: `"Our Kitchen Notebook" <${user}>`,
-    to: params.to,
-    ...(params.cc ? { cc: params.cc } : {}),
+    to: toList,
+    ...(ccList.length > 0 ? { cc: ccList } : {}),
     subject: params.subject,
     text: params.text,
     html: params.html,
@@ -63,13 +77,15 @@ export function buildFridayPicksEmail(params: {
   appUrl: string;
   picks: WeeklyPlanItem[];
   tasteSummary: string;
+  recipientName?: string;
 }): { subject: string; text: string; html: string } {
   const weekLabel = formatReadableWeek(params.weekStart);
   const planUrl = `${params.appUrl.replace(/\/+$/, '')}/plan`;
+  const greeting = `Hi ${params.recipientName || 'there'}!`;
   const subject = `This week's 3 recipe picks — Week of ${weekLabel}`;
 
   const textLines = [
-    `Hi Mounica!`,
+    greeting,
     '',
     `Here are 3 South Indian Instant Pot recipe picks for the week of ${weekLabel} (high protein, high iron, fiber-rich, moderate spice):`,
     '',
@@ -120,7 +136,7 @@ export function buildFridayPicksEmail(params: {
   const html = `
     <div style="background:#faf8f4;padding:28px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1c1917;">
       <div style="max-width:580px;margin:0 auto;">
-        <h1 style="font-family:Georgia,serif;font-size:26px;font-weight:normal;margin:0 0 8px;">Hi Mounica!</h1>
+        <h1 style="font-family:Georgia,serif;font-size:26px;font-weight:normal;margin:0 0 8px;">${escapeHtml(greeting)}</h1>
         <p style="font-size:14px;color:#6b635b;line-height:1.5;margin:0 0 20px;">
           Here are 3 South Indian Instant Pot recipe picks for the week of <strong>${escapeHtml(weekLabel)}</strong>. Pick your favorites, paste a link you've been craving, or search new ideas — groceries will stage automatically Sunday morning.
         </p>

@@ -195,6 +195,18 @@ export interface TasteProfile {
   updated_at: string;
 }
 
+export type EditorRole = 'owner' | 'partner' | 'member';
+
+export interface AllowedEditor {
+  email: string;
+  label: string | null;
+  role: EditorRole;
+  receive_friday_picks: boolean;
+  receive_friday_cc: boolean;
+  receive_sunday_cart: boolean;
+  created_at?: string;
+}
+
 export const SpiceLevelSchema = z.enum(['too_mild', 'just_right', 'too_spicy']);
 export type SpiceLevel = z.infer<typeof SpiceLevelSchema>;
 

@@ -14,20 +14,19 @@ A clean, responsive family cookbook and weekly meal-planning workflow powered by
 
 ## Phase 2 Setup Checklist (One-Time)
 
-1. **Run Supabase Migration `002`:**
-   - Open Supabase → **SQL Editor**, paste [`supabase/migrations/002_weekly_planner_pantry_ratings.sql`](supabase/migrations/002_weekly_planner_pantry_ratings.sql), and click **Run**.
+1. **Run Supabase Migrations (`002` + `003`):**
+   - Open Supabase → **SQL Editor**, paste [`supabase/migrations/002_weekly_planner_pantry_ratings.sql`](supabase/migrations/002_weekly_planner_pantry_ratings.sql), and click **Run** (includes roles & email notification flags in `public.allowed_editors`). If you already ran `002` earlier, run [`supabase/migrations/003_editor_roles.sql`](supabase/migrations/003_editor_roles.sql).
    - Confirm `mmaddela1005@gmail.com` is added under **Authentication → Users** (or invite her), and added to your Google Cloud OAuth Consent Screen Test Users if in Testing mode.
 
 2. **Create a Google App Password for Email Delivery:**
    - Visit [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) (requires 2-Step Verification).
    - Create an App Password named `Our Kitchen Notebook` (16 characters).
 
-3. **Add New Vercel Environment Variables & Redeploy:**
-   - `GMAIL_USER` = `sherryssj5@gmail.com`
+3. **Add 3 New Vercel Environment Variables & Redeploy:**
+   - `GMAIL_USER` = your Gmail sender address (SMTP auth only)
    - `GMAIL_APP_PASSWORD` = *(the 16-char App Password)*
-   - `MOUNICA_EMAIL` = `mmaddela1005@gmail.com`
-   - `OWNER_EMAIL` = `sherryssj5@gmail.com`
    - `NEXT_PUBLIC_APP_URL` = `https://our-kitchen-notebook.vercel.app`
+   - *(Recipients & roles are NOT hardcoded in env vars — manage them anytime on `/preferences` via `public.allowed_editors`!)*
 
 4. **Add 2 GitHub Actions Secrets:**
    - In GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**:
